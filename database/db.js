@@ -427,32 +427,42 @@ const deleteUserReview = (username, workid) => knex.transaction(trx => trx('t_re
 // 读取星标及评语 + 作品元数据
 const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, orderBy = 'release', sortOption = 'desc', filter} = {}) => {
   let works = [];
-  let totalCount = 0;
-
   const ratingSubQuery = knex('t_review')
-  .select(['t_review.work_id', 't_review.rating AS userRating', 't_review.review_text', 't_review.progress', knex.raw('strftime(\'%Y-%m-%d %H:%M:%S\', t_review.updated_at, \'localtime\') AS updated_at'), 't_review.user_name'])
-  .join('t_work', 't_work.id', 't_review.work_id')
-  .where('t_review.user_name', username).as('userrate');
+    .select([
+      'work_id',
+      'rating AS userRating',
+      'review_text',
+      'progress',
+      knex.raw(
+        "strftime('%Y-%m-%d %H:%M:%S', updated_at, 'localtime') AS updated_at"
+      ),
+      'user_name'
+    ])
+    .where('user_name', username)
+    .as('userrate');
 
-  let query = () => knex('staticMetadata')
-    .select(['staticMetadata.*', 'userrate.userRating', 'userrate.review_text', 'userrate.progress', 'userrate.updated_at', 'userrate.user_name'])
+  const baseQuery = knex('staticMetadata')
+    .select([
+      'staticMetadata.*',
+      'userrate.userRating',
+      'userrate.review_text',
+      'userrate.progress',
+      'userrate.updated_at',
+      'userrate.user_name'
+    ])
     .join(ratingSubQuery, 'userrate.work_id', 'staticMetadata.id')
+    .modify(qb => {
+      if (filter) {
+        qb.where('userrate.progress', filter);
+      }
+    });
 
-
-  if (filter) {
-    if(orderBy==='betterRandom'){
-      totalCount = await query().where('progress', '=', filter).count('id as count');
-      works = await query().where('progress', '=', filter).limit(1).orderBy(knex.raw('random()'));
-    } else {
-      totalCount = await query().where('progress', '=', filter).count('id as count');
-      works = await query().where('progress', '=', filter).limit(limit).offset(offset).orderBy(orderBy, sortOption);
-    }
-  } else {
-    totalCount = await query().count('id as count');
-    works = await query().limit(limit).offset(offset).orderBy(orderBy, sortOption);
-  }
-
-  return {works, totalCount};
+  works = await baseQuery
+    .orderBy(orderBy, sortOption)
+    .limit(limit + 1)
+    .offset(offset);
+  const hasMore = works.length > limit;
+  return { works:works.slice(0, limit), hasMore };
 };
 
 const getMetadata = ({field = 'circle', id} = {}) => {
@@ -469,34 +479,45 @@ const insertHistory = (username, work_id, file_index, file_name, play_time, tota
     await trx.raw('INSERT OR REPLACE INTO t_history (user_name, work_id, file_index, file_name, play_time, total_time) VALUES (?, ?, ?, ?, ?, ?);', [username, work_id, file_index, file_name, play_time, total_time]);
 });
 
-// 读取某用户的历史数据
-const getHistoryByUsername = async (username, limit = 1000, offset = 0,) => knex.transaction(async(trx) => {
-  let history = await trx.raw('SELECT user_name, work_id, file_index, file_name, play_time, total_time, updated_at FROM t_history WHERE user_name = ? LIMIT ? OFFSET ?;', [username, limit, offset])
-  
-  return history
-})
-
 // 读取某用户 work id, file index的历史数据
-const getHistoryByWorkIdIndex = async (username, work_id, file_index) => knex.transaction(async(trx) => {
-  let history = await trx.raw('SELECT user_name, work_id, file_index, file_name, play_time, total_time, updated_at FROM t_history WHERE user_name = ? AND work_id = ? AND file_index = ?;', [username, work_id, file_index]);
-  
-  return history
-})
+const getHistoryByWorkIdIndex = async (username, work_id, file_index) => {
+  return knex('t_history')
+    .select([
+      'user_name',
+      'work_id',
+      'file_index',
+      'file_name',
+      'play_time',
+      'total_time',
+      'updated_at'
+    ])
+    .where({
+      user_name: username,
+      work_id,
+      file_index
+    })
+    .first()
+}
 
 // GROUP BY workid 读取work id最后一条历史记录
-const getHistoryGroupByWorkId = async (username) => knex.transaction(async(trx) => {
-  let history = await trx.raw(`
-  WITH tmp_table AS (
-    SELECT * FROM t_history WHERE user_name = ?
-  )
-  SELECT a.*
-  FROM tmp_table a                   
-  LEFT JOIN tmp_table b             
-  ON a.work_id = b.work_id AND a.updated_at < b.updated_at
-  WHERE b.updated_at is NULL GROUP BY a.work_id ORDER BY a.updated_at DESC`, [username])
+const getHistoryGroupByWorkId = async (username, limit = 100) => {
+  const tmp = knex('t_history')
+    .select('*')
+    .where('user_name', username)
+    .as('tmp')
 
-  return history
-})
+  return knex
+    .select('a.*')
+    .from({ a: tmp })
+    .leftJoin({ b: tmp }, function () {
+      this.on('a.work_id', '=', 'b.work_id')
+        .andOn('a.updated_at', '<', 'b.updated_at')
+    })
+    .whereNull('b.updated_at')
+    .groupBy('a.work_id')
+    .orderBy('a.updated_at', 'desc')
+    .limit(limit)
+}
 
 // 删除一个用户所有历史记录
 const deleteHistoryByUserName = async (username) => knex.transaction(async(trx) => {
@@ -509,6 +530,6 @@ module.exports = {
   getLabels, getMetadata,
   createUser, updateUserPassword, resetUserPassword, deleteUser,
   getWorksWithReviews, updateUserReview, deleteUserReview,
-  insertHistory, getHistoryByUsername, getHistoryByWorkIdIndex, getHistoryGroupByWorkId,deleteHistoryByUserName,
+  insertHistory, getHistoryByWorkIdIndex, getHistoryGroupByWorkId,deleteHistoryByUserName,
   databaseExist
 };
