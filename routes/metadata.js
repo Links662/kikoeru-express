@@ -1,7 +1,7 @@
 const path = require('path');
 const express = require('express');
 const router = express.Router();
-const { param, query} = require('express-validator');
+const { param, query, body} = require('express-validator');
 const db = require('../database/db');
 const { getTrackList, toTree } = require('../filesystem/utils');
 const { config, getPageSize } = require('../config');
@@ -158,6 +158,36 @@ router.get('/:field(circle|tag|va)s/:id',
       .catch(err => next(err));
 });
 
+// PUT favourite flag of a circle/tag/VA
+router.put('/:field(circle|tag|va)s/:id/favourite',
+  param('field').isIn(['circle', 'tag', 'va']),
+  body('favourite').isBoolean(),
+  (req, res, next) => {
+    // In case regex matching goes wrong
+    if(!isValidRequest(req, res)) return;
+
+    const notExistMessage = {
+      'circle': `社团${req.params.id}不存在`,
+      'tag': `标签${req.params.id}不存在`,
+      'va': `声优${req.params.id}不存在`
+    }
+
+    db.setFavourite({
+      username: config.auth ? req.user.name : 'admin',
+      field: req.params.field,
+      id: req.params.id,
+      favourite: req.body.favourite
+    })
+      .then(exists => {
+        if (!exists) {
+          res.status(404).send({error: notExistMessage[req.params.field]})
+        } else {
+          res.send({message: req.body.favourite ? '已收藏' : '已取消收藏'})
+        }
+      })
+      .catch(err => next(err));
+});
+
 // eslint-disable-next-line no-unused-vars
 router.get('/search/:keyword?', async (req, res, next) => {
   const keyword = req.params.keyword ? req.params.keyword.trim() : '';
@@ -250,15 +280,26 @@ router.get('/:field(circle|tag|va)s/:id/works',
 // GET list of circles/tags/VAs
 router.get('/:field(circle|tag|va)s/',
   param('field').isIn(['circle', 'tag', 'va']),
-  (req, res, next) => {
+  async (req, res, next) => {
     // In case regex matching goes wrong
     if(!isValidRequest(req, res)) return;
 
     const field = req.params.field;
-    db.getLabels(field)
-      .orderBy(`name`, 'asc')
-      .then(list => res.send(list))
-      .catch(err => next(err));
+    const username = config.auth ? req.user.name : 'admin';
+
+    try {
+      const [list, favourites] = await Promise.all([
+        db.getLabels(field).orderBy(`name`, 'asc'),
+        db.getFavourites(username, field)
+      ]);
+      const favouriteIds = new Set(favourites.map(item => String(item.item_id)));
+      list.forEach(item => {
+        item.favourite = favouriteIds.has(String(item.id)) ? 1 : 0;
+      });
+      res.send(list);
+    } catch (err) {
+      next(err);
+    }
 });
 
 module.exports = router;
