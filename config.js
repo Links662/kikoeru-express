@@ -58,6 +58,10 @@ const defaultConfig = {
   httpsCert: 'kikoeru.crt',
   httpsPort: 8443,
   skipCleanup: false,
+  // 本地生成的缩略图会在这些天之后尝试换成 DLsite 的原图（0 = 每次扫描都试）
+  coverUpgradeIntervalDays: 7,
+  // 允许升级为 DLsite 原图的缩略图类型；sam 是降级最明显的那个，240x240 也可以加进来
+  coverUpgradeTypes: ['sam'],
   enableGzip: true,
   rewindSeekTime: 5,
   forwardSeekTime: 30,
@@ -90,7 +94,6 @@ const setConfig = (newConfig, writeConfigToFile = !process.env.FREEZE_CONFIG_FIL
   }
 }
 
-// Get or use default value
 const readConfig = () => {
   config = JSON.parse(fs.readFileSync(configPath));
   for (let key in defaultConfig) {
@@ -126,7 +129,6 @@ const readConfig = () => {
   }
 };
 
-// Migrate config
 const updateConfig = (writeConfigToFile = !process.env.FREEZE_CONFIG_FILE) => {
   let cfg = JSON.parse(fs.readFileSync(configPath));
   let countChanged = 0;
