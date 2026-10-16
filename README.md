@@ -7,13 +7,20 @@
 - 通过标签或关键字快速检索想要找到的音声
 - 根据音声元数据对检索结果进行排序
 - 可以选择通过 JWT 验证用户或关闭用户认证功能
-- 支持在 Web 端修改配置文件和扫描音声库
-- 支持为音声库添加多个根文件夹
+- 用户管理：新增 / 删除用户、修改密码，以及「禁用 / 启用」账号（内置 admin 账号不可删除，但可以禁用）
+- 用户组只有 user / administrator 两种（原 guest 组已取消，残留账号启动时自动归到 user）
+- 支持在 Web 端修改配置文件和扫描存储位置
+- 支持添加多个根文件夹作为存储位置
 - 支持历史记录功能
+- 收藏社团 / 标签 / 声优，收藏数据按用户隔离
+- 封面维护：补齐缺失封面、重建过期缩略图、把本地生成的降级图升级为 DLsite 原图
 
 ## 安装
 
 ### 源码安装
+
+需要 Node.js 22 及以上（见 `package.json` 的 `engines`）。
+
 #### 后端安装
 ```bash
 # 安装依赖
@@ -66,23 +73,31 @@ docker compose up -d
 - knexjs (操作数据库)
 - cheerio (将 html 解析为 jQuery 对象)
 - jsonwebtoken (用户认证)
-- socket.io (用于将扫描音声库的结果实时传给客户端)
+- crypto.scrypt (密码哈希，Node 内置，无需原生编译)
+- socket.io (用于将扫描存储位置的结果实时传给客户端)
 - lrc-file-parser (解析播放LRC歌词文件)
 - jschardet (判断文本文件编码)
+- jimp (本地生成封面缩略图)
+- yargs (扫描 / 封面维护脚本的命令行参数)
 - child_process (nodejs 子进程)
 
 
 ## 项目目录结构
 ```
+├── auth/                    # JWT 签发与校验工具
 ├── routes/                  # 主要路由
 ├── config/                  # 存放配置文件
 ├── covers/                  # 存放音声封面
 ├── database/                # 操作数据库相关代码
 ├── dist/                    # 存放前端项目 kikoeru-quasar 构建的 PWA
 ├── filesystem/              # 存放扫描相关代码
+├── state/                   # 存放常驻进程级状态
+│   └── scannerState.js      # 扫描子进程的唯一状态源，供 socket 广播与 /api/scanner/state 查询
 ├── scraper/                 # 存放爬虫相关代码
 ├── sqlite/                  # 存放 sqlite 数据库文件
 ├── static/                  # 存放静态资源
+├── test/                    # mocha 测试（含封面维护用例）
+├── VoiceWork/               # 默认挂载进来的音声库目录
 ├── .gitignore               # git 忽略路径
 ├── .dockerignore            # Docker 忽略路径
 ├── api.js                   # 为 express 实例添加路由与 jwt 验证中间件
@@ -92,7 +107,7 @@ docker compose up -d
 ├── Dockerfile               # 用于构建 docker 镜像的文本文件
 ├── docker-compose.yml       # 用于使用docker-compose一键构建环境
 ├── package.json             # npm 脚本和依赖项
-├── eslintrc.json            # ESLint
+├── .eslintrc.json           # ESLint
 ```
 
 ## 其他
@@ -102,6 +117,12 @@ docker compose up -d
 - [x] 历史记录改为每个作品仅保留一条记录：`t_history` 改用 `(work_id, user_name)` 联合主键，写入使用 `ON CONFLICT` 覆盖更新
 - [x] 数据库外键补充级联更新 / 删除（`t_work`、`r_tag_work`、`t_review`、`t_history` 等），dbVersion 升级至 20261012
 - [x] Dockerfile 构建改用 npmmirror 镜像源加速依赖安装
+- [x] 依赖整体升级，Node.js 要求提升至 22
+- [x] 新增封面维护功能
+- [x] 用户管理安全加固：新增「禁用 / 启用账号」；被禁用 / 被删除 / 用户组变更的账号立即失效；删除与禁用都要求至少保留一个已启用的管理员，避免把管理后台锁死；
+- [x] 密码哈希从单轮 salted md5 换成 scrypt（Node 内置，N=2^17 / r=8 / p=1；老 md5 哈希不再接受，需用重置模式重设密码）
+- [x] 新增「密码重置模式」救援通道：`KIKOERU_PASSWORD_RESET=1` 启动后只提供重置页面，需一次性令牌、仅限 administrator、一次窗口只成功一次
+
 
 ### 感谢
 本项目的大部分后端代码来自于开源项目 [kikoeru](https://github.com/nortonandrews/kikoeru)
