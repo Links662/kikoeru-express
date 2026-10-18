@@ -26,7 +26,7 @@
   "scripts": {
     "start": "node --trace-warnings app.js",
     "dev": "nodemon --trace-warnings app.js",
-    "scan": "node --trace-warnings ./filesystem/scanner.js",
+    "scan": "node --trace-warnings ./filesystem/scanWorker.js",
     "test": "cross-env eslint . && cross-env NODE_ENV=test mocha test/"
   },
   "author": "Watanuki-Kimihiro",
@@ -51,15 +51,13 @@
     "knex": "^3.0.0",
     "limit-promise": "^1.0.6",
     "lodash": "^4.17.21",
-    "md5": "^2.3.0",
     "natural-orderby": "^2.0.3",
     "recursive-readdir": "^2.2.2",
     "socket.io": "^4.7.0",
     "sqlite3": "^5.0.2",
     "tunnel-agent": "^0.6.0",
     "url-join": "^4.0.1",
-    "uuid": "^8.3.2",
-    "yargs": "^16.2.0"
+    "uuid": "^8.3.2"
   },
   "devDependencies": {
     "chai": "^4.3.4",

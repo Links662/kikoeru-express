@@ -23,7 +23,7 @@ router.get('/',
     const filter = req.query.filter;
     
     try {
-      const { works, hasMore } = await db.getWorksWithReviews({ username: username, limit: getPageSize(), offset: offset, orderBy: order, sortOption: sort, filter });
+      const { works, totalCount } = await db.getWorksWithReviews({ username: username, limit: getPageSize(), offset: offset, orderBy: order, sortOption: sort, filter });
 
       normalize(works);
 
@@ -32,7 +32,7 @@ router.get('/',
         pagination: {
           currentPage,
           pageSize: getPageSize(),
-          hasMore: hasMore
+          totalCount
         }
       });
     } catch(err) {
@@ -61,13 +61,10 @@ router.put('/',
       progressOnly = true
     }
     
-    db.updateUserReview(username, req.body.work_id, req.body.rating, req.body.review_text, req.body.progress, starOnly, progressOnly)
-        .then(() => {
-          if (progressOnly) {
-            res.send({ message: '更新进度成功' });
-          } else {
-            res.send({ message: '评价成功' });
-          }
+    db.updateUserReview(username, req.body.work_id, req.body.rating, req.body.reviewText, req.body.progress, starOnly, progressOnly)
+        .then((record) => {
+          const message = progressOnly ? '更新进度成功' : '评价成功'
+          res.send({ message, record })
         }).catch((err) =>{
           res.status(500).send({ error: '评价失败，服务器错误' });
           console.error(err);

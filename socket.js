@@ -1,7 +1,7 @@
 const socket = require('socket.io');
 const jwt = require('jsonwebtoken');
 const { config } = require('./config');
-const { getWorksCount, getUserState } = require('./database/db');
+const { getUserState } = require('./database/db');
 const scannerState = require('./state/scannerState');
 const { registerUserSocket, unregisterUserSocket } = require('./state/userSockets');
 
@@ -99,6 +99,10 @@ const initSocket = (server) => {
       scannerState.startScan('update');
     });
 
+    socket.on('PERFORM_SUBTITLE_SCAN', () => {
+      scannerState.startScan('subtitles');
+    });
+
     socket.on('PERFORM_COVER_REPAIR', () => {
       scannerState.startScan('covers');
     });
@@ -112,9 +116,6 @@ const initSocket = (server) => {
       console.error(err);
     });
 
-    socket.on('COUNT_UPDATE', () => {
-      getWorksCount(0)
-    });
   });
 }
 

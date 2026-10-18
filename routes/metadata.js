@@ -3,7 +3,7 @@ const express = require('express');
 const router = express.Router();
 const { param, query, body} = require('express-validator');
 const db = require('../database/db');
-const { getTrackList, toTree, formatRJCode, coverFilePath, isUsableCoverFile } = require('../filesystem/utils');
+const { getTrackList, toTree, coverFilePath, isUsableCoverFile } = require('../filesystem/utils');
 const { config, getPageSize } = require('../config');
 const normalize = require('./utils/normalize')
 const { isValidRequest } = require('./utils/validate');
@@ -14,6 +14,43 @@ const { isValidRequest } = require('./utils/validate');
 // 非法值用 next('route') 跳过（等价于旧写法里正则不匹配时交给后续路由处理）。
 const FIELD_PARAMS = { circles: 'circle', tags: 'tag', vas: 'va' };
 const FIELD_PARAM_VALUES = Object.keys(FIELD_PARAMS);
+
+const WORK_ORDER_FIELDS = [
+  'insert_time',
+  'release',
+  'id',
+  'rate_average_2dp',
+  'dl_count',
+  'random',
+  'betterRandom'
+];
+
+const workListValidators = () => [
+  query('page').optional({ nullable: true }).isInt(),
+  query('sort').optional({ nullable: true }).isIn(['desc', 'asc']),
+  query('seed').optional({ nullable: true }).isInt(),
+  query('order').optional({ nullable: true }).isIn(WORK_ORDER_FIELDS),
+  query('nsfw').optional({ nullable: true }).isIn(['true', 'false']),
+  query('subtitle').optional({ nullable: true }).isIn(['true', 'false'])
+];
+
+const parseBooleanQuery = value => {
+  if (value === true || value === 'true') return true;
+  if (value === false || value === 'false') return false;
+  return undefined;
+};
+
+const parseWorkFilters = req => ({
+  nsfw: parseBooleanQuery(req.query.nsfw),
+  subtitle: parseBooleanQuery(req.query.subtitle)
+});
+
+const countWorks = async query => {
+  const result = await query
+    .clearSelect()
+    .count({ count: 'staticMetadata.id' });
+  return Number(result[0].count) || 0;
+};
 
 const mapFieldParam = (req, res, next) => {
   const field = FIELD_PARAMS[req.params.fields];
@@ -40,18 +77,17 @@ const COVER_TYPE_FALLBACK = {
 const NO_IMAGE_PATH = path.join(__dirname, '../static/no-image.jpg');
 
 router.get('/cover/:id',
-  param('id').isInt(),
+  param('id').isInt({ min: 1 }),
   (req, res, next) => {
     if(!isValidRequest(req, res)) return;
 
-    const rjcode = formatRJCode(req.params.id);
     const requestedType = String(req.query.type || 'main');
     const type = LEGACY_COVER_TYPE_MAP[requestedType] || requestedType;
     // 白名单：未知类型（包括用来拼路径的恶意片段）一律按 main 处理
     const candidates = Object.prototype.hasOwnProperty.call(COVER_TYPE_FALLBACK, type)
       ? [type].concat(COVER_TYPE_FALLBACK[type])
       : ['main'];
-    const filePaths = [...new Set(candidates)].map(candidate => coverFilePath(rjcode, candidate));
+    const filePaths = [...new Set(candidates)].map(candidate => coverFilePath(req.params.id, candidate));
 
     const sendFallback = (index) => {
       if (index >= filePaths.length) {
@@ -112,9 +148,7 @@ router.get('/tracks/:id',
 });
 
 router.get('/works',
-  query('page').optional({ nullable: true }).isInt(),
-  query('sort').optional({ nullable: true }).isIn(['desc', 'asc']),
-  query('seed').optional({ nullable: true }).isInt(),
+  ...workListValidators(),
   async (req, res) => {
     if (!isValidRequest(req, res)) return;
 
@@ -123,10 +157,12 @@ router.get('/works',
     const sort = req.query.sort || 'desc';
     const offset = (currentPage - 1) * getPageSize();
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
+    const username = config.auth ? req.user.name : 'admin';
+    const filters = parseWorkFilters(req);
 
     try {
-      const baseQuery = () => db.getWorksBy({});
-      const totalCount = await db.getWorksCount(1)
+      const baseQuery = () => db.getWorksBy({ username, ...filters });
+      const totalCount = await countWorks(baseQuery());
       let works;
 
       if (order === 'random') {
@@ -227,10 +263,13 @@ const searchWorks = async (req, res, next) => {
   const offset = (currentPage - 1) * getPageSize();
   const username = config.auth ? req.user.name : 'admin';
   const shuffleSeed = req.query.seed ? req.query.seed : 7;
+  const filters = parseWorkFilters(req);
+
+  if (!isValidRequest(req, res)) return;
   
   try {
-    const query = () => db.getWorksByKeyWord({keyword: keyword, username: username});
-    const totalCount = await query().count('id as count');
+    const query = () => db.getWorksByKeyWord({ keyword, username, ...filters });
+    const totalCount = await countWorks(query());
 
     let works = null;
 
@@ -248,7 +287,7 @@ const searchWorks = async (req, res, next) => {
       pagination: {
         currentPage,
         pageSize: getPageSize(),
-        totalCount: totalCount[0]['count']
+        totalCount
       }
     });
   } catch(err) {
@@ -257,13 +296,13 @@ const searchWorks = async (req, res, next) => {
   }
 };
 
-// express 5 不支持 '/search/:keyword?' 这种可选参数，拆成带/不带关键字两条路由
-router.get('/search', searchWorks);
-router.get('/search/:keyword', searchWorks);
+// 关键字必填；不带关键字时前端使用 /api/works。
+router.get('/search/:keyword', ...workListValidators(), searchWorks);
 
 router.get('/:fields/:id/works',
   mapFieldParam,
   param('fields').isIn(FIELD_PARAM_VALUES),
+  ...workListValidators(),
   // eslint-disable-next-line no-unused-vars
   async (req, res, next) => {
     if(!isValidRequest(req, res)) return;
@@ -273,10 +312,17 @@ router.get('/:fields/:id/works',
     const sort = req.query.sort || 'desc';
     const offset = (currentPage - 1) * getPageSize();
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
+    const username = config.auth ? req.user.name : 'admin';
+    const filters = parseWorkFilters(req);
 
     try {
-      const query = () => db.getWorksBy({id: req.params.id, field: req.params.field});
-      const totalCount = await query().count('id as count');
+      const query = () => db.getWorksBy({
+        id: req.params.id,
+        field: req.params.field,
+        username,
+        ...filters
+      });
+      const totalCount = await countWorks(query());
 
       let works = null;
 
@@ -294,7 +340,7 @@ router.get('/:fields/:id/works',
         pagination: {
           currentPage,
           pageSize: getPageSize(),
-          totalCount: totalCount[0]['count']
+          totalCount
         }
       });
     } catch(err) {
