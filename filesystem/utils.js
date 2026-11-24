@@ -2,7 +2,6 @@ const fs = require('fs');
 const path = require('path');
 const recursiveReaddir = require('recursive-readdir');
 const { orderBy } = require('natural-orderby');
-const { joinFragments } = require('../routes/utils/url')
 const { config } = require('../config');
 const { formatRJLabel } = require('../utils/workId');
 
@@ -56,7 +55,7 @@ const hasLrc = (tracks) => Array.isArray(tracks) && tracks.some((track) => {
  * 转换成树状结构
  * @param {Array} tracks 
  */
-const toTree = (tracks, workDir, rootFolder) => {
+const toTree = (tracks) => {
   const tree = [];
 
   // 插入文件夹
@@ -84,28 +83,13 @@ const toTree = (tracks, workDir, rootFolder) => {
       fatherFolder = fatherFolder.find(item => item.type === 'folder' && item.title === folderName).children;
     });
 
-    // Path controlled by config.offloadMedia, config.offloadStreamPath and config.offloadDownloadPath
-    // If config.offloadMedia is enabled, by default, the paths are:
-    // /media/stream/VoiceWork/RJ123456/subdirs/track.mp3
-    // /media/download//VoiceWork/RJ123456/subdirs/track.mp3
-    //
-    // If the folder is deeper:
-    // /media/stream/VoiceWork/second/RJ123456/subdirs/track.mp3
-    // /media/download/VoiceWork/second/RJ123456/subdirs/track.mp3
-    let offloadStreamUrl = joinFragments(config.offloadStreamPath, rootFolder.name, workDir, track.subtitle || '', track.title);
-    let offloadDownloadUrl = joinFragments(config.offloadDownloadPath, rootFolder.name, workDir, track.subtitle || '', track.title);
-    if (process.platform === 'win32') {
-      offloadStreamUrl = offloadStreamUrl.replace(/\\/g, '/');
-      offloadDownloadUrl = offloadDownloadUrl.replace(/\\/g, '/');
-    }
-  
     const textBaseUrl = '/api/media/stream/'
     const mediaStreamBaseUrl = '/api/media/stream/'
     const mediaDownloadBaseUrl = '/api/media/download/'
     const textStreamBaseUrl = textBaseUrl + track.hash;    // Handle charset detection internally with jschardet
-    const textDownloadBaseUrl = config.offloadMedia ? offloadDownloadUrl : mediaDownloadBaseUrl + track.hash;
-    const mediaStreamUrl = config.offloadMedia ? offloadStreamUrl : mediaStreamBaseUrl + track.hash;
-    const mediaDownloadUrl = config.offloadMedia ? offloadDownloadUrl : mediaDownloadBaseUrl + track.hash;
+    const textDownloadBaseUrl = mediaDownloadBaseUrl + track.hash;
+    const mediaStreamUrl = mediaStreamBaseUrl + track.hash;
+    const mediaDownloadUrl = mediaDownloadBaseUrl + track.hash;
 
     if (track.ext === '.txt' || track.ext === '.lrc' || track.ext === '.srt' || track.ext === '.ass') {
       fatherFolder.push({
@@ -147,11 +131,12 @@ const toTree = (tracks, workDir, rootFolder) => {
 
 /**
  * 返回一个成员为指定根文件夹下所有包含 RJ 号的音声文件夹对象的数组，
- * 音声文件夹对象 { relativePath: '相对路径', rootFolderName: '根文件夹别名', id: '音声ID' }
- * @param {Object} rootFolder 根文件夹对象 { name: '别名', path: '绝对路径' }
+ * 音声文件夹对象 { relativePath: '相对路径', rootFolderId: '根目录ID', id: '音声ID' }
+ * @param {Object} rootFolder 根文件夹对象 { id: '根目录ID', name: '别名', path: '绝对路径', maxRecursionDepth: '最大递归深度' }
  */
 async function* getFolderList(rootFolder, current = '', depth = 0, callback = function addMainLog(){} ) {
   const folders = await fs.promises.readdir(path.join(rootFolder.path, current));    
+  const maxRecursionDepth = rootFolder.maxRecursionDepth || 2;
 
   for (const folder of folders) {
     const absolutePath = path.resolve(rootFolder.path, current, folder);
@@ -162,10 +147,15 @@ async function* getFolderList(rootFolder, current = '', depth = 0, callback = fu
       if ((await fs.promises.stat(absolutePath)).isDirectory()) {
           if (folder.match(/RJ\d+/)) {
             // Found a work folder, don't go any deeper.
-            yield { absolutePath, relativePath, rootFolderName: rootFolder.name, id: parseInt(folder.match(/RJ(\d+)/)[1]) };
-          } else if (depth + 1 < config.scannerMaxRecursionDepth) {
+            yield {
+              absolutePath,
+              relativePath,
+              rootFolderId: rootFolder.id,
+              id: parseInt(folder.match(/RJ(\d+)/)[1])
+            };
+          } else if (depth + 1 < maxRecursionDepth) {
             // 若文件夹名称中不含有RJ号，就进入该文件夹内部
-            yield* getFolderList(rootFolder, relativePath, depth + 1);
+            yield* getFolderList(rootFolder, relativePath, depth + 1, callback);
           }
         }
     } catch (err) {
@@ -410,12 +400,11 @@ const saveCoverImageToDisk = (stream, id, type) => new Promise((resolve, reject)
  */
 const removeTemporaryCoverFiles = async () => {
   const entries = await fs.promises.readdir(config.coverFolderDir).catch(() => []);
+  const temporaryFiles = entries.filter(name => name.endsWith('.jpg.part'));
 
-  await Promise.all(
-    entries
-      .filter(name => name.endsWith('.jpg.part'))
-      .map(name => fs.promises.unlink(path.join(config.coverFolderDir, name)).catch(() => {})),
-  );
+  for (const name of temporaryFiles) {
+    await fs.promises.unlink(path.join(config.coverFolderDir, name)).catch(() => {});
+  }
 };
 
 

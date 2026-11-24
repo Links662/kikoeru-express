@@ -4,6 +4,73 @@
 
 # 数据库版本变更记录
 
+## 20261125 - 运行时配置迁移到 SQLite
+
+迁移文件：`20261125_split_runtime_config_to_sqlite.sql`
+
+执行前提：数据库已执行完 `20261018` 系列迁移。
+
+### 结构变更
+
+- 新增 `t_app_setting(key, value, updated_at)`，以 JSON 文本保存运行时配置。
+- 新增 `t_root_folder`，保存根目录名称、绝对路径和扫描深度。
+- 新数据库基线同步包含以上两张表，`dbVersion` 更新为 `20261125`。
+
+### 手动迁移步骤
+
+1. 停止 Kikoeru 服务并备份 `sqlite/db.sqlite3` 与 `config/config.json`。
+2. 对数据库执行 `20261125_split_runtime_config_to_sqlite.sql`。
+3. 使用仓库根目录的 `config.example.json` 替换 `config/config.json`，保留原 JWT 密钥并修改为实际部署路径。
+4. 在 `t_root_folder` 中准备根目录记录，然后执行 `20261125_add_work_root_folder_id.sql`。
+5. 启动服务并检查运行时设置，确认 `t_app_setting` 内容符合预期。
+
+`t_root_folder` 不包含自动导入逻辑，因为迁移脚本无法读取旧 JSON 配置中的路径。
+
+### 验证
+
+- 执行 `PRAGMA foreign_key_check;`，结果应为空。
+- 确认 `t_app_setting` 和 `t_root_folder` 存在。
+
+## 20261125 - 移除根目录 position
+
+迁移文件：`20261125_drop_root_folder_position.sql`
+
+执行前提：数据库中的 `t_root_folder` 仍包含旧 `position` 字段。
+
+### 结构变更
+
+- 重建 `t_root_folder`，移除 `position`。
+- 保留根目录 `id`、名称、路径和扫描深度。
+- 根目录加载顺序统一按 `id ASC`，不再提供持久化排序功能。
+
+如果数据库是使用更新后的 `20261125_split_runtime_config_to_sqlite.sql` 新建的，则不会创建 `position`，不需要执行此脚本。
+
+## 20261125 - 作品根目录稳定 ID
+
+迁移文件：`20261125_add_work_root_folder_id.sql`
+
+执行前提：先执行 `20261125_split_runtime_config_to_sqlite.sql`。
+
+### 结构变更
+
+- `t_work.root_folder_id` 成为唯一根目录关联字段，外键指向 `t_root_folder(id)`。
+- `t_work.root_folder` 名称字段会被删除。
+- 外键规则为 `ON UPDATE CASCADE ON DELETE RESTRICT`。
+- 新增 `idx_t_work_root_folder_id` 索引。
+- 迁移时按旧 `root_folder` 名称匹配 `t_root_folder`，无法匹配时整次迁移失败。
+
+### 行为变化
+
+- 新建作品只保存稳定的 `root_folder_id`。
+- 根目录别名或路径变化时，媒体、封面和扫描逻辑只使用 `root_folder_id` 定位，不存在名称回退。
+- 仍被作品引用的根目录不能删除。
+
+### 验证
+
+- 执行 `PRAGMA foreign_key_check;`，结果应为空。
+- 检查 `t_work` 是否存在 `root_folder_id` 和 `idx_t_work_root_folder_id`。
+- 执行根目录 ID 迁移前必须准备好 `t_root_folder`，否则迁移因 `root_folder_id` 非空约束失败。
+
 ## 20261018 - 年龄分级不允许为空
 
 迁移文件：`20261018_make_t_work_nsfw_not_null.sql`

@@ -21,7 +21,7 @@ const {
   hasLrc
 } = require('./utils');
 const { formatRJLabel } = require('../utils/workId');
-const { config } = require('../config');
+const { config, findRootFolder } = require('../config');
 
 // 只有在子进程中 process 对象才有 send() 方法
 process.send = process.send || function () {};
@@ -168,17 +168,17 @@ const uniqueArr = (arr) => {
  * 从 DLsite 抓取该音声的元数据，并保存到数据库，
  * 返回一个 Promise 对象，处理结果: 'added' or 'failed'
  * @param {number} id work id
- * @param {string} rootFolderName 根文件夹别名
+ * @param {number} rootFolderId 根目录稳定 ID
  * @param {string} dir 音声文件夹相对路径
  * @param {string} tagLanguage 标签语言，'ja-JP', 'zh-TW' or 'zh-CN'，默认'zh-CN'
  */
-const getMetadata = (id, rootFolderName, dir, tagLanguage) => {
+const getMetadata = (id, rootFolderId, dir, tagLanguage) => {
   const rjLabel = formatRJLabel(id);
   emitTaskLog(`[${rjLabel}] 从 DLSite 抓取元数据...`, id);
   
   return scrapeWorkMetadataFromDLsite(id, tagLanguage)
     .then((metadata) => {
-      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === rootFolderName);
+      const rootFolder = findRootFolder({ root_folder_id: rootFolderId });
       const absolutePath = path.join(rootFolder.path, dir);
       console.log(absolutePath)
       return getTrackList(id, absolutePath)
@@ -190,7 +190,7 @@ const getMetadata = (id, rootFolderName, dir, tagLanguage) => {
     .then((metadata) => {
       emitTaskLog(`[${rjLabel}] 元数据抓取成功，准备添加到数据库...`, id);
       
-      metadata.rootFolderName = rootFolderName;
+      metadata.rootFolderId = rootFolderId;
       metadata.dir = dir;
 
       return db.insertWorkMetadata(metadata)
@@ -535,7 +535,7 @@ const maintainCovers = async (id, options = {}) => {
 /**
  * 获取音声元数据，获取音声封面图片，
  * 返回一个 Promise 对象，处理结果: 'added', 'repaired', 'upgraded', 'skipped' or 'failed'
- * @param {string} folder 音声文件夹对象 { relativePath: '相对路径', rootFolderName: '根文件夹别名', id: '音声ID' }
+ * @param {string} folder 音声文件夹对象 { relativePath: '相对路径', rootFolderId: '根目录ID', id: '音声ID' }
  * @param {Object} options { coversOnly, dryRun, refreshAllCovers }
  */
 const processFolder = async (folder, options = {}) => {
@@ -559,45 +559,63 @@ const processFolder = async (folder, options = {}) => {
       message: `发现新文件夹: "${folder.absolutePath}"`
     });
 
-    const result = await getMetadata(folder.id, folder.rootFolderName, folder.relativePath, config.tagLanguage);
+    const result = await getMetadata(
+      folder.id,
+      folder.rootFolderId,
+      folder.relativePath,
+      config.tagLanguage
+    );
 
     if (result === 'failed') return 'failed';
     return await fetchCover(folder.id);
   }
 };
 
-const MAX = config.maxParallelism;
-const limitP = new LimitPromise(MAX);
+const createParallelLimiter = () => new LimitPromise(
+  Math.max(1, Number(config.maxParallelism) || 16)
+);
 /**
  * 清理本地不再存在的音声: 将其元数据从数据库中移除，并删除其封面图片
  */
-const performCleanup = async () => {
-  const trxProvider = db.knex.transactionProvider();
-  const trx = await trxProvider();
-  const works = await trx('t_work').select('id', 'root_folder', 'dir');
-  const promises = works.map(work => new Promise((resolve, reject) => {
-    // 检查每个音声的根文件夹或本地路径是否仍然存在
-    const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-    if (!rootFolder || !fs.existsSync(path.join(rootFolder.path, work.dir))) {
-      db.removeWork(work.id, trxProvider)
-        .then((result) => {
-          const rjLabel = formatRJLabel(work.id);
-          deleteCoverImageFromDisk(work.id)    
-            .catch((err) => {
-              if (err && err.code !== 'ENOENT') { 
-                emitMainLog(`[${rjLabel}] 在删除封面过程中出错: ${err.message}`, 'error', 0);
-              }
-            })
-            .then(() => resolve(result));
-        })
-        .catch(err => reject(err));
-    } else {
-      resolve();
-    }
-  }));
+const performCleanup = async (folderCount, protectedWorkIds = new Set()) => {
+  const removedWorkIds = [];
 
-  await Promise.all(promises);
-  trx.commit();
+  await db.knex.transaction(async trx => {
+    const works = await trx('t_work').select('id', 'root_folder_id', 'dir');
+    if (works.length > 0 && folderCount === 0) {
+      emitMainLog(' ! 本次未扫描到任何作品目录，为避免误删已停止清理.', 'error', 0);
+      return;
+    }
+
+    for (const work of works) {
+      if (protectedWorkIds.has(work.id)) continue;
+
+      // 检查每个音声的根文件夹或本地路径是否仍然存在
+      const rootFolder = findRootFolder(work);
+      const workPath = rootFolder ? path.join(rootFolder.path, work.dir) : null;
+
+      if (!workPath || !fs.existsSync(workPath)) {
+        await db.removeWork(work.id, trx);
+        removedWorkIds.push(work.id);
+      }
+    }
+  });
+
+  // 数据库提交成功后再删除文件，避免事务回滚时封面已经丢失。
+  // 串行删除，避免大量失效作品同时产生文件系统 I/O 峰值。
+  for (const workId of removedWorkIds) {
+    const rjLabel = formatRJLabel(workId);
+
+    try {
+      await deleteCoverImageFromDisk(workId);
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') {
+        emitMainLog(`[${rjLabel}] 在删除封面过程中出错: ${err.message}`, 'error', 0);
+      }
+    }
+  }
+
+  return removedWorkIds.length;
 };
 
 const prepareEnvironment = async () => {
@@ -609,10 +627,11 @@ const prepareEnvironment = async () => {
   await removeTemporaryCoverFiles();
 };
 
-const runCleanupStep = async () => {
+const runCleanupStep = async (folderCount, protectedWorkIds) => {
   emitMainLog('清理本地不再存在的音声的数据与封面图片...', 'info', 0);
-  await performCleanup();
-  emitMainLog('清理完成. 现在开始扫描...', 'info', 0);
+  const removedCount = await performCleanup(folderCount, protectedWorkIds);
+  emitMainLog(`清理完成，共清理 ${removedCount} 个失效作品.`, 'info', 0);
+  return removedCount;
 };
 
 const collectAllFolders = async () => {
@@ -639,14 +658,104 @@ const handleDeduplication = (folderList) => {
   return { uniqueFolderList: uniqueList, duplicateNum };
 };
 
-const processSingleFolder = async (folder, counts, options = {}) => {
+const planMovedWorkRemap = ({
+  works,
+  folderList,
+  rootFolders,
+  pathExists = fs.existsSync
+}) => {
+  const candidatesByWorkId = new Map();
+  for (const folder of folderList) {
+    if (!candidatesByWorkId.has(folder.id)) {
+      candidatesByWorkId.set(folder.id, []);
+    }
+    candidatesByWorkId.get(folder.id).push(folder);
+  }
+
+  const remaps = [];
+  const ambiguous = [];
+
+  for (const work of works) {
+    const currentRootFolder = rootFolders.find(rootFolder => rootFolder.id === Number(work.root_folder_id));
+    const currentPath = currentRootFolder
+      ? path.join(currentRootFolder.path, work.dir)
+      : null;
+
+    if (currentPath && pathExists(currentPath)) continue;
+
+    const candidates = candidatesByWorkId.get(work.id) || [];
+    if (candidates.length === 1) {
+      const target = candidates[0];
+      const targetRootFolder = rootFolders.find(rootFolder => rootFolder.id === Number(target.rootFolderId));
+      if (targetRootFolder) {
+        remaps.push({ work, target, currentRootFolder, targetRootFolder });
+      }
+    } else if (candidates.length > 1) {
+      ambiguous.push({ work, candidates, currentRootFolder });
+    }
+  }
+
+  return { remaps, ambiguous };
+};
+
+const remapMovedWorks = async (folderList) => {
+  const works = await db.knex('t_work').select('id', 'root_folder_id', 'dir');
+  const { remaps, ambiguous } = planMovedWorkRemap({
+    works,
+    folderList,
+    rootFolders: config.rootFolders
+  });
+
+  if (remaps.length > 0) {
+    await db.knex.transaction(async trx => {
+      for (const { work, target } of remaps) {
+        const updated = await trx('t_work')
+          .where({
+            id: work.id,
+            root_folder_id: work.root_folder_id,
+            dir: work.dir
+          })
+          .update({
+            root_folder_id: target.rootFolderId,
+            dir: target.relativePath
+          });
+        if (updated !== 1) {
+          throw new Error(`作品 ${formatRJLabel(work.id)} 的路径在扫描期间发生变化，已中止重映射.`);
+        }
+      }
+    });
+  }
+
+  for (const { work, currentRootFolder, targetRootFolder, target } of remaps) {
+    const oldRoot = currentRootFolder ? currentRootFolder.name : `#${work.root_folder_id}`;
+    emitMainLog(
+      `[${formatRJLabel(work.id)}] 已重映射路径: ${oldRoot}:${work.dir} -> ${targetRootFolder.name}:${target.relativePath}`,
+      'info',
+      3
+    );
+  }
+  for (const { work, candidates } of ambiguous) {
+    emitMainLog(
+      ` ! [${formatRJLabel(work.id)}] 原路径不存在，但发现 ${candidates.length} 个候选目录，保留原记录等待人工处理.`,
+      'error',
+      3
+    );
+  }
+
+  return {
+    remappedCount: remaps.length,
+    protectedWorkIds: new Set(ambiguous.map(item => item.work.id))
+  };
+};
+
+const processSingleFolder = async (folder, counts, options = {}, limiter) => {
   const workId = folder.id;
   const rjLabel = formatRJLabel(workId);
   let result;
 
   try {
     // 将处理函数递交给并发控制器执行
-    result = await limitP.call(processFolder, folder, options);
+    result = await limiter.call(processFolder, folder, options);
   } catch (err) {
     // 单个作品出错不能让整场扫描挂掉，记成失败继续跑
     emitTaskLog(`[${rjLabel}] 处理出错: ${err.message}`, workId, 'error');
@@ -675,54 +784,61 @@ const processSingleFolder = async (folder, counts, options = {}) => {
   addResult(workId, result, counts[result]);
 };
 
-const finalizeScan = (counts, options = {}) => {
+const finalizeScan = async (counts, options = {}) => {
   const message = options.dryRun
-    ? `检查完成（未做任何修改）: 需要处理 ${counts.pending} 个作品.`
-    : `扫描完成: 新增 ${counts.added} 个，修复封面 ${counts.repaired} 个，升级封面 ${counts.upgraded} 个，跳过 ${counts.skipped} 个，失败 ${counts.failed} 个.`;
+    ? `检查完成（封面未做修改）: 需要处理 ${counts.pending} 个作品.`
+    : `扫描完成: 重映射 ${counts.remapped} 个，新增 ${counts.added} 个，修复封面 ${counts.repaired} 个，升级封面 ${counts.upgraded} 个，跳过 ${counts.skipped} 个，失败 ${counts.failed} 个.`;
 
   console.log(` * ${message}`);
   process.send({ event: 'SCAN_FINISHED', payload: { message } });
 
-  db.knex.destroy();
+  await db.knex.destroy();
   process.exit(0);
 };
 /**
  * 执行扫描
- * createCoverFolder => createSchema => cleanup => getAllFolderList => processAllFolder
+ * createCoverFolder => getAllFolderList => remap => cleanup => processAllFolder
  * @param {Object} options { coversOnly, refreshAllCovers, dryRun }
  */
 const performScan = async (options = {}) => {
   try {
+    const limiter = createParallelLimiter();
+
     // 1. 准备阶段
     await prepareEnvironment();
 
-    const counts = { added: 0, repaired: 0, upgraded: 0, failed: 0, skipped: 0, pending: 0, updated: 0 };
+    const counts = { added: 0, repaired: 0, upgraded: 0, failed: 0, skipped: 0, pending: 0, updated: 0, remapped: 0 };
 
-    // 2. 数据清理阶段
-    if (options.coversOnly) {
-      // 封面维护是定点操作，不删数据也不动数据库
-      emitMainLog(' * 只维护封面：不收录新作品，也不清理数据库.', 'info', 3);
-    } else if (config.skipCleanup) {
-      emitMainLog(' * 根据设置跳过清理.', 'info', 3);
-    } else {
-      await runCleanupStep();
-    }
-
-    // 3. 文件获取与去重阶段
+    // 2. 文件获取与去重阶段
     const folderList = await collectAllFolders();
     const { uniqueFolderList, duplicateNum } = handleDeduplication(folderList);
     counts.skipped += duplicateNum;
 
+    // 3. 路径重映射与数据清理阶段
+    if (options.coversOnly) {
+      // 封面维护是定点操作，不删数据也不动数据库
+      emitMainLog(' * 只维护封面：不收录新作品，也不清理数据库.', 'info', 3);
+    } else if (options.dryRun) {
+      emitMainLog(' * 试运行：不重映射路径，也不清理数据库.', 'info', 3);
+    } else if (config.skipCleanup) {
+      emitMainLog(' * 根据设置跳过路径重映射与清理.', 'info', 3);
+    } else {
+      const { remappedCount, protectedWorkIds } = await remapMovedWorks(folderList);
+      counts.remapped += remappedCount;
+      await runCleanupStep(folderList.length, protectedWorkIds);
+    }
+
     // 4. 核心处理阶段 (并行执行)
     await Promise.all(
-      uniqueFolderList.map(folder => processSingleFolder(folder, counts, options))
+      uniqueFolderList.map(folder => processSingleFolder(folder, counts, options, limiter))
     );
 
     // 5. 收尾阶段
-    finalizeScan(counts, options);
+    await finalizeScan(counts, options);
 
   } catch (err) {
     emitMainLog(` ! 扫描过程中出错: ${err.message}`, 'error', 3);
+    await db.knex.destroy().catch(() => {});
     process.exit(1);
   }
 };
@@ -753,14 +869,13 @@ const updateMetadata = (id, options = {}) => {
     });
 };
 
-const updateMetadataLimited = (id, options = null) => limitP.call(updateMetadata, id, options);
 const scanSubtitleForWork = async (work, counts) => {
   const rjLabel = formatRJLabel(work.id);
-  const rootFolder = config.rootFolders.find(folder => folder.name === work.root_folder);
+  const rootFolder = findRootFolder(work);
 
   if (!rootFolder) {
     counts.failed += 1;
-    emitMainLog(`[${rjLabel}] 找不到根文件夹 "${work.root_folder}"，保留原中文字幕状态.`, 'error', 0);
+      emitMainLog(`[${rjLabel}] 找不到根目录 #${work.root_folder_id}，保留原中文字幕状态.`, 'error', 0);
     addResult(work.id, 'failed', counts.failed);
     return;
   }
@@ -785,7 +900,8 @@ const scanSubtitleForWork = async (work, counts) => {
 };
 
 const performSubtitleScan = async () => {
-  const works = await db.knex('t_work').select('id', 'root_folder', 'dir', 'subtitle');
+  const limiter = createParallelLimiter();
+  const works = await db.knex('t_work').select('id', 'root_folder_id', 'dir', 'subtitle');
   const counts = {
     updated: 0,
     skipped: 0,
@@ -793,7 +909,7 @@ const performSubtitleScan = async () => {
   };
 
   emitMainLog(` * 共 ${works.length} 个作品，开始扫描中文字幕...`, 'info', 3);
-  await Promise.all(works.map(work => limitP.call(scanSubtitleForWork, work, counts)));
+  await Promise.all(works.map(work => limiter.call(scanSubtitleForWork, work, counts)));
 
   const message = `中文字幕扫描完成: 更新 ${counts.updated} 个，跳过 ${counts.skipped} 个，失败 ${counts.failed} 个.`;
   console.log(` * ${message}`);
@@ -809,8 +925,9 @@ const performSubtitleScan = async () => {
 };
 
 const performUpdate = async (options = null) => {
+  const limiter = createParallelLimiter();
   const baseQuery = db.knex('t_work').select('id');
-  const processor = (id) => updateMetadataLimited(id, options);
+  const processor = (id) => limiter.call(updateMetadata, id, options);
 
   const counts = await refreshWorks(baseQuery, 'id', processor);
 
@@ -861,6 +978,7 @@ module.exports = {
   performScan,
   performUpdate,
   performSubtitleScan,
+  planMovedWorkRemap,
   // 下面几个主要给测试用（封面维护的核心逻辑，不碰数据库）
   generateCoverFromMain,
   planCoverMaintenance,

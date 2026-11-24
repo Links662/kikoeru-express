@@ -1,6 +1,7 @@
 const { knex } = require('./db');
+const { runtimeDefaults } = require('../config');
 
-const dbVersion = '20261018';
+const dbVersion = '20261125';
 
 const createCoreTables = async () => {
   const exists = await knex.schema.hasTable('t_circle');
@@ -14,9 +15,15 @@ const createCoreTables = async () => {
       table.increments();
       table.string('name').notNullable();
     })
+    .createTable('t_root_folder', (table) => {
+      table.increments('id');
+      table.string('name').notNullable().unique();
+      table.text('path').notNullable().unique();
+      table.integer('max_recursion_depth').notNullable().defaultTo(2);
+    })
     .createTable('t_work', (table) => {
       table.increments();
-      table.string('root_folder').notNullable();
+      table.integer('root_folder_id').notNullable().references('id').inTable('t_root_folder').onUpdate('CASCADE').onDelete('RESTRICT');
       table.string('dir').notNullable();
       table.string('title').notNullable();
       table.integer('circle_id').notNullable();
@@ -33,6 +40,7 @@ const createCoreTables = async () => {
       table.timestamp('insert_time').defaultTo(knex.fn.now()); // 补全视图中引用的字段
       table.foreign('circle_id').references('id').inTable('t_circle').onUpdate('CASCADE').onDelete('CASCADE');
       table.index(['circle_id', 'release'], 't_work_index');
+      table.index('root_folder_id', 'idx_t_work_root_folder_id');
     })
     .createTable('t_tag', (table) => {
       table.increments();
@@ -74,8 +82,23 @@ const createCoreTables = async () => {
       table.string('field').notNullable();
       table.string('item_id').notNullable();
       table.primary(['user_name', 'field', 'item_id']);
+    })
+    .createTable('t_app_setting', (table) => {
+      table.string('key').primary();
+      table.text('value').notNullable();
+      table.timestamp('updated_at').notNullable().defaultTo(knex.fn.now());
     });
-  
+
+  const settingRows = Object.entries(runtimeDefaults)
+    .filter(([key]) => key !== 'rootFolders')
+    .map(([key, value]) => ({
+      key,
+      value: JSON.stringify(value)
+    }));
+  if (settingRows.length > 0) {
+    await knex('t_app_setting').insert(settingRows);
+  }
+
   console.log(' * 成功构建核心数据库结构.');
 };
 
