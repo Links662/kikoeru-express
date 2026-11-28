@@ -17,6 +17,10 @@ const dlsiteBlockedError = message => Object.assign(new Error(message), {
   isDlsiteBlocked: true
 });
 
+const dlsiteProductUnavailableError = message => Object.assign(new Error(message), {
+  code: 'DLSITE_PRODUCT_UNAVAILABLE'
+});
+
 const getResponseStatus = error => (
   error && error.response && Number(error.response.status)
 ) || null;
@@ -32,6 +36,13 @@ const isDlsiteBlockedError = error => Boolean(
 const isDlsiteChallengeResponse = data => (
   typeof data === 'string' &&
   /(?:cloudflare|access denied|just a moment|attention required)/i.test(data)
+);
+
+const isProductDelisted = item => (
+  item.on_sale === 0 ||
+  item.on_sale === '0' ||
+  item.on_sale === false ||
+  item.on_sale === 'false'
 );
 
 const requestError = (error, url, label) => {
@@ -182,6 +193,11 @@ const scrapeProductWorkMetadataFromDLsite = (id) => new Promise((resolve, reject
       if (typeof response.data === 'string' && /^\s*</.test(response.data)) {
         throw dlsiteBlockedError('DLsite product API returned HTML instead of JSON.');
       }
+      if (Array.isArray(response.data) && response.data.length === 0) {
+        throw dlsiteProductUnavailableError(
+          `DLsite no longer offers product ${rjLabel}.`
+        );
+      }
       const item = Array.isArray(response.data) ? response.data[0] : response.data;
       if (!item || typeof item !== 'object') {
         throw new Error(`Couldn't parse data from DLsite product API for ${rjLabel}.`);
@@ -312,6 +328,7 @@ const scrapeProductWorkMetadataFromDLsite = (id) => new Promise((resolve, reject
         circle: { id: circleId, name: circleName },
         nsfw,
         release,
+        isDelisted: isProductDelisted(item),
         tags,
         vas,
         rate_count: rateCount,

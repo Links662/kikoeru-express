@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const { config } = require('./config');
 const { getUserState } = require('./database/db');
 const scannerState = require('./state/scannerState');
+const scanScheduler = require('./state/scanScheduler');
 const { registerUserSocket, unregisterUserSocket } = require('./state/userSockets');
 
 const ADMIN_ROOM = 'administrator';
@@ -62,6 +63,9 @@ const initSocket = (server) => {
   scannerState.onEvent((event, payload) => {
     io.to(ADMIN_ROOM).emit(event, payload);
   });
+  scanScheduler.onEvent((event, payload) => {
+    io.to(ADMIN_ROOM).emit(event, payload);
+  });
 
   io.on('connection', function (socket) {
     const connectedUser = socket.request.user;
@@ -99,6 +103,7 @@ const initSocket = (server) => {
 
     onAdministratorEvent('ON_SCANNER_PAGE', () => {
       // 防止用户在扫描过程中刷新页面
+      socket.emit('SCAN_STATE', scannerState.getSnapshot());
       scannerState.requestInitState();
     });
 
