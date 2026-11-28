@@ -4,7 +4,10 @@ const Jimp = require('jimp');
 const LimitPromise = require('limit-promise');
 
 const axios = require('../scraper/axios.js');
-const { scrapeWorkMetadataFromDLsite } = require('../scraper/dlsite');
+const {
+  scrapeWorkMetadataFromDLsite,
+  isDlsiteBlockedError
+} = require('../scraper/dlsite');
 const db = require('../database/db');
 const {
   getFolderList,
@@ -94,6 +97,7 @@ const RESULT_LOG_META = Object.freeze({
   repaired: { level: 'success', message: '封面修复成功' },
   upgraded: { level: 'success', message: '封面升级成功' },
   updated: { level: 'success', message: '更新成功' },
+  blocked: { level: 'warn', message: 'DLsite 请求受限，刷新已暂停' },
   failed: { level: 'error', message: '处理失败' }
 });
 
@@ -641,6 +645,7 @@ const createParallelLimiter = () => new LimitPromise(
  */
 const performCleanup = async (folderCount, protectedWorkIds = new Set()) => {
   const removedWorkIds = [];
+  let orphanCounts = { circleCount: 0, vaCount: 0 };
 
   await db.knex.transaction(async trx => {
     const works = await trx('t_work').select('id', 'root_folder_id', 'dir');
@@ -664,6 +669,8 @@ const performCleanup = async (folderCount, protectedWorkIds = new Set()) => {
         removedWorkIds.push(work.id);
       }
     }
+
+    orphanCounts = await db.cleanupOrphanEntities(trx);
   });
 
   // 数据库提交成功后再删除文件，避免事务回滚时封面已经丢失。
@@ -684,7 +691,10 @@ const performCleanup = async (folderCount, protectedWorkIds = new Set()) => {
     }
   }
 
-  return removedWorkIds.length;
+  return {
+    removedWorkCount: removedWorkIds.length,
+    ...orphanCounts
+  };
 };
 
 const prepareEnvironment = async () => {
@@ -698,12 +708,15 @@ const prepareEnvironment = async () => {
 
 const runCleanupStep = async (folderCount, protectedWorkIds) => {
   emitMainLog('清理本地不再存在的音声的数据与封面图片...', { type: 'progress' });
-  const removedCount = await performCleanup(folderCount, protectedWorkIds);
-  emitMainLog(`清理完成，共清理 ${removedCount} 个失效作品.`, {
+  const result = await performCleanup(folderCount, protectedWorkIds);
+  emitMainLog(
+    `清理完成，共清理 ${result.removedWorkCount} 个失效作品、${result.vaCount} 个孤立声优和 ${result.circleCount} 个孤立社团.`,
+    {
     level: 'success',
     type: 'item'
-  });
-  return removedCount;
+    }
+  );
+  return result.removedWorkCount;
 };
 
 const collectAllFolders = async () => {
@@ -947,11 +960,18 @@ const updateMetadata = (id, options = {}) => {
         });
     })
     .catch((err) => {
-      emitTaskLog(`[${rjLabel}] 在抓取元数据过程中出错: ${err}`, id, {
-        level: 'error',
-        type: 'item'
-      });
-      return 'failed';
+      const blocked = isDlsiteBlockedError(err);
+      emitTaskLog(
+        blocked
+          ? `[${rjLabel}] DLsite 请求受限，暂停剩余刷新任务: ${err.message}`
+          : `[${rjLabel}] 在抓取元数据过程中出错: ${err}`,
+        id,
+        {
+          level: blocked ? 'warn' : 'error',
+          type: 'item'
+        }
+      );
+      return blocked ? 'blocked' : 'failed';
     });
 };
 
@@ -1025,15 +1045,41 @@ const performSubtitleScan = async () => {
 };
 
 const performUpdate = async (options = null) => {
-  const limiter = createParallelLimiter();
-  const baseQuery = db.knex('t_work').select('id');
-  const processor = (id) => limiter.call(updateMetadata, id, options);
-
   emitMainLog('刷新作品元数据', { type: 'phase' });
-  const counts = await refreshWorks(baseQuery, 'id', processor);
+  const works = await db.getWorksDueForMetadataRefresh({
+    batchSize: config.metadataRefreshBatchSize,
+    staleDays: config.metadataRefreshStaleDays
+  });
 
-  const message = `扫描完成: 更新 ${counts.updated} 个，失败 ${counts.failed} 个.`;
-  const level = counts.failed ? 'warn' : 'success';
+  if (works.length === 0) {
+    const message = `没有 ${config.metadataRefreshStaleDays} 天前需要刷新的作品.`;
+    writeConsoleLog(createLog(message, { level: 'success', type: 'summary' }));
+    process.send({
+      event: 'SCAN_FINISHED',
+      payload: {
+        message,
+        level: 'success'
+      }
+    });
+    db.knex.destroy();
+    return;
+  }
+
+  emitMainLog(
+    `本次选择 ${works.length} 个作品，只刷新 ${config.metadataRefreshStaleDays} 天前更新的数据.`,
+    { type: 'progress' }
+  );
+  const limiter = createParallelLimiter();
+  const counts = await refreshWorks(
+    works,
+    limiter,
+    id => updateMetadata(id, options)
+  );
+  const paused = counts.paused > 0;
+  const message = paused
+    ? `刷新已暂停: 更新 ${counts.updated} 个，失败 ${counts.failed} 个，剩余 ${counts.paused} 个.`
+    : `刷新完成: 更新 ${counts.updated} 个，失败 ${counts.failed} 个.`;
+  const level = paused || counts.failed ? 'warn' : 'success';
   writeConsoleLog(createLog(message, { level, type: 'summary' }));
   process.send({
     event: 'SCAN_FINISHED',
@@ -1043,41 +1089,46 @@ const performUpdate = async (options = null) => {
     }
   });
   db.knex.destroy();
-  if (counts.failed) process.exit(1);
 };
 
-const refreshWorks = async (query, idColumnName, processor) => {
-  return query.then(async (works) => {
-    emitMainLog(`共 ${works.length} 个音声，开始刷新.`, { type: 'progress' });
+const refreshWorks = async (works, limiter, processor) => {
+  const counts = {
+    updated: 0,
+    failed: 0,
+    paused: 0
+  };
+  let blocked = false;
 
-    const counts = {
-      updated: 0,
-      failed: 0,
-    }; 
+  const processWork = async (workId) => {
+    if (blocked) return;
 
-    const promises = works.map((work) => {
-      const workid = work[idColumnName];
-      return processor(workid)
-        .then((result) => {
-          result === 'failed' ? counts['failed'] += 1 : counts['updated'] += 1;
-          const task = getTask(workid);
-          if (task) task.result = result;
-          removeTask(workid);
-          if (result === 'failed') {
-            addResult(workid, 'failed', counts.failed);
-          } else {
-            addResult(workid, 'updated', counts.updated);
-          }
-      })
-    });
-    await Promise.all(promises);
-    emitMainLog(`完成元数据更新 ${counts.updated} 个，失败 ${counts.failed} 个.`, {
-      level: counts.failed ? 'warn' : 'success',
-      type: 'summary'
-    });
+    const result = await processor(workId);
+    const task = getTask(workId);
+    if (task) task.result = result;
+    removeTask(workId);
 
-    return counts;
+    if (result === 'updated') {
+      counts.updated += 1;
+      addResult(workId, 'updated', counts.updated);
+    } else if (result === 'blocked') {
+      blocked = true;
+      addResult(workId, 'blocked', works.length);
+    } else {
+      counts.failed += 1;
+      addResult(workId, 'failed', counts.failed);
+    }
+  };
+
+  await Promise.all(
+    works.map(work => limiter.call(processWork, work.id))
+  );
+  counts.paused = works.length - counts.updated - counts.failed;
+
+  emitMainLog(`完成元数据更新 ${counts.updated} 个，失败 ${counts.failed} 个.`, {
+    level: counts.failed || counts.paused ? 'warn' : 'success',
+    type: 'summary'
   });
+  return counts;
 };
 
 module.exports = {

@@ -31,10 +31,36 @@ const applyWorkFilters = (query, { nsfw, subtitle } = {}) => {
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
 /**
+ * 按精确名称查找或创建声优，并返回数据库分配的短整数 ID。
+ */
+const getOrCreateVaId = async (trx, name) => {
+  const vaName = typeof name === 'string' ? name : '';
+  if (!vaName) return null;
+
+  const existing = await trx('t_va')
+    .select('id')
+    .where('name', '=', vaName)
+    .first();
+  if (existing) return existing.id;
+
+  try {
+    const [id] = await trx('t_va').insert({ name: vaName });
+    return id;
+  } catch (error) {
+    if (!error || !String(error.code).startsWith('SQLITE_CONSTRAINT')) throw error;
+    const concurrent = await trx('t_va')
+      .select('id')
+      .where('name', '=', vaName)
+      .first();
+    return concurrent ? concurrent.id : null;
+  }
+};
+
+/**
  * Takes a work metadata object and inserts it into the database.
  * @param {Object} work Work object.
  */
-const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
+const insertWorkMetadata = (work, database = knex) => database.transaction(trx => trx.raw(
   trx('t_circle')
     .insert({
       id: work.circle.id,
@@ -59,7 +85,7 @@ const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
       rate_average_2dp: work.rate_average_2dp || 0,
       rate_count_detail: JSON.stringify(work.rate_count_detail || []),
       rank: work.rank ? JSON.stringify(work.rank) : null,
-
+      update_time: knex.fn.now(),
       insert_time: knex.fn.now()
     }))
   .then(async () => {
@@ -79,17 +105,12 @@ const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
     }
 
     for (const va of work.vas) {
-      await trx.raw(
-        trx('t_va')
-          .insert({
-            id: va.id,
-            name: va.name,
-          }).toString().replace('insert', 'insert or ignore'),
-      );
+      const vaId = await getOrCreateVaId(trx, va.name);
+      if (vaId === null) continue;
       await trx.raw(
         trx('r_va_work')
           .insert({
-            va_id: va.id,
+            va_id: vaId,
             work_id: work.id,
           }).toString().replace('insert', 'insert or ignore'),
       );
@@ -117,6 +138,7 @@ const applyWorkMetadataUpdate = async (trx, work, options = {}) => {
   if (work.rank !== undefined) {
     dynamicUpdate.rank = work.rank ? JSON.stringify(work.rank) : null;
   }
+  dynamicUpdate.update_time = options.updateTime || trx.fn.now();
 
   if (Object.keys(dynamicUpdate).length) {
     await trx('t_work')
@@ -127,8 +149,9 @@ const applyWorkMetadataUpdate = async (trx, work, options = {}) => {
   if (options.includeVA || options.refreshAll) {
     await trx('r_va_work').where('work_id', work.id).del();
     for (const va of work.vas) {
-      await trx.raw('INSERT OR IGNORE INTO t_va(id, name) VALUES (?, ?)', [va.id, va.name]);
-      await trx.raw('INSERT OR IGNORE INTO r_va_work(va_id, work_id) VALUES (?, ?)', [va.id, work.id]);
+      const vaId = await getOrCreateVaId(trx, va.name);
+      if (vaId === null) continue;
+      await trx.raw('INSERT OR IGNORE INTO r_va_work(va_id, work_id) VALUES (?, ?)', [vaId, work.id]);
     }
   }
   if (options.includeTags || options.refreshAll) {
@@ -184,6 +207,29 @@ const applyWorkMetadataUpdate = async (trx, work, options = {}) => {
 const updateWorkMetadata = (work, options = {}) => knex.transaction(
   trx => applyWorkMetadataUpdate(trx, work, options)
 );
+
+const getWorksDueForMetadataRefresh = async ({
+  batchSize,
+  staleDays,
+  now = Date.now()
+} = {}, database = knex) => {
+  const normalizedBatchSize = Math.max(1, Number(batchSize) || 1);
+  const normalizedStaleDays = Math.max(0, Number(staleDays) || 0);
+  const cutoff = new Date(
+    now - normalizedStaleDays * 24 * 60 * 60 * 1000
+  ).toISOString().replace('T', ' ').slice(0, 19);
+
+  return database('t_work')
+    .select('id')
+    .where(function () {
+      this.whereNull('update_time')
+        .orWhere('update_time', '<=', cutoff);
+    })
+    .orderByRaw('CASE WHEN update_time IS NULL THEN 0 ELSE 1 END')
+    .orderBy('update_time', 'asc')
+    .orderBy('id', 'asc')
+    .limit(normalizedBatchSize);
+};
 
 const updateWorkSubtitle = (id, subtitle) => knex('t_work')
   .where('id', '=', id)
@@ -265,6 +311,52 @@ const cleanupOrphans = async (trx, circle, tags, vas)  => {
 };
 
 /**
+ * 删除没有任何作品关联的声优和社团，并清理它们的收藏记录。
+ */
+const cleanupOrphanEntities = async (trx) => {
+  const orphanVaIds = await trx('t_va as va')
+    .select('va.id')
+    .whereNotExists(function () {
+      this.select(1)
+        .from('r_va_work as relation')
+        .whereRaw('relation.va_id = va.id');
+    })
+    .pluck('va.id');
+
+  if (orphanVaIds.length > 0) {
+    const stringIds = orphanVaIds.map(id => String(id));
+    await trx('t_favourite')
+      .where('field', '=', 'va')
+      .whereIn('item_id', stringIds)
+      .del();
+    await trx('t_va').whereIn('id', orphanVaIds).del();
+  }
+
+  const orphanCircleIds = await trx('t_circle as circle')
+    .select('circle.id')
+    .whereNotExists(function () {
+      this.select(1)
+        .from('t_work as work')
+        .whereRaw('work.circle_id = circle.id');
+    })
+    .pluck('circle.id');
+
+  if (orphanCircleIds.length > 0) {
+    const stringIds = orphanCircleIds.map(id => String(id));
+    await trx('t_favourite')
+      .where('field', '=', 'circle')
+      .whereIn('item_id', stringIds)
+      .del();
+    await trx('t_circle').whereIn('id', orphanCircleIds).del();
+  }
+
+  return {
+    circleCount: orphanCircleIds.length,
+    vaCount: orphanVaIds.length
+  };
+};
+
+/**
  * Removes a work and then its orphaned circles, tags & VAs from the database.
  * @param {Integer} id Work id.
  */
@@ -324,9 +416,23 @@ const applyWorkConditions = (query, {
   const normalizedKeyword = typeof keyword === 'string' ? keyword.trim() : '';
   if (!normalizedKeyword) return query;
 
-  const workIdMatch = normalizedKeyword.match(/((R|r)(J|j))?(\d+)/);
+  // 纯数字允许命中任意位置；带 RJ 前缀时只能从完整编号开头连续命中。
+  const workIdMatch = normalizedKeyword.match(/^(rj)?(\d{1,8})$/i);
   if (workIdMatch) {
-    return query.where('staticMetadata.id', '=', workIdMatch[4]);
+    const hasRJPrefix = Boolean(workIdMatch[1]);
+    const workIdDigits = workIdMatch[2];
+    if (workIdDigits.length >= 4) {
+      return query.whereRaw(
+        `(
+          CASE
+            WHEN staticMetadata.id < 1000000
+              THEN 'RJ' || printf('%06d', staticMetadata.id)
+            ELSE 'RJ' || printf('%08d', staticMetadata.id)
+          END
+        ) LIKE ?`,
+        [hasRJPrefix ? `RJ${workIdDigits}%` : `%${workIdDigits}%`]
+      );
+    }
   }
 
   const pattern = `%${normalizedKeyword}%`;
@@ -829,7 +935,7 @@ const setFavourite = async ({username, field = 'circle', id, favourite} = {}) =>
   const target = await knex(`t_${field}`).where('id', '=', id).first();
   if (!target) return false;
 
-  // t_circle/t_tag 的 id 是整数，t_va 的 id 是字符串，统一按字符串存
+  // 各实体 ID 均统一按字符串写入收藏表
   const itemId = String(id);
 
   if (favourite) {
@@ -902,8 +1008,9 @@ const deleteHistoryByUserName = async (username) => knex.transaction(async(trx) 
 
 module.exports = {
   knex, applyWorkFilters, applyWorkConditions, insertWorkMetadata, getWorkMetadata, removeWork,
+  cleanupOrphanEntities,
   getWorksByConditions, getWorkConditionLabels,
-  applyWorkMetadataUpdate, updateWorkMetadata,
+  applyWorkMetadataUpdate, updateWorkMetadata, getWorksDueForMetadataRefresh,
   updateWorkSubtitle,
   getLabels, getLabelsPage, getMetadata, getFavourites, setFavourite,
   getRecentWorkIds,

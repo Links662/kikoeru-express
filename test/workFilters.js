@@ -50,7 +50,7 @@ describe('work filters', function () {
         table.string('name');
       })
       .createTable('t_va', table => {
-        table.string('id');
+        table.increments('id');
         table.string('name');
       })
       .createTable('r_tag_work', table => {
@@ -58,7 +58,7 @@ describe('work filters', function () {
         table.integer('work_id');
       })
       .createTable('r_va_work', table => {
-        table.string('va_id');
+        table.integer('va_id');
         table.integer('work_id');
       });
 
@@ -72,14 +72,14 @@ describe('work filters', function () {
       { id: 3, name: 'voice' }
     ]);
     await knex('t_va').insert([
-      { id: 'v1', name: 'alice' },
-      { id: 'v2', name: 'bob' }
+      { id: 1, name: 'alice' },
+      { id: 2, name: 'bob' }
     ]);
     await knex('staticMetadata').insert([
       { id: 1, title: 'Alpha sleep', circle_id: 1, nsfw: false, subtitle: false },
       { id: 2, title: 'Beta asmr', circle_id: 1, nsfw: false, subtitle: true },
       { id: 3, title: 'Gamma alice', circle_id: 2, nsfw: true, subtitle: true },
-      { id: 4, title: 'Delta sleep', circle_id: 2, nsfw: true, subtitle: false }
+      { id: 4, title: 'Delta sleep 2', circle_id: 2, nsfw: true, subtitle: false }
     ]);
     await knex('r_tag_work').insert([
       { tag_id: 1, work_id: 1 },
@@ -90,10 +90,10 @@ describe('work filters', function () {
       { tag_id: 3, work_id: 4 }
     ]);
     await knex('r_va_work').insert([
-      { va_id: 'v1', work_id: 1 },
-      { va_id: 'v2', work_id: 2 },
-      { va_id: 'v1', work_id: 3 },
-      { va_id: 'v2', work_id: 4 }
+      { va_id: 1, work_id: 1 },
+      { va_id: 2, work_id: 2 },
+      { va_id: 1, work_id: 3 },
+      { va_id: 2, work_id: 4 }
     ]);
   });
 
@@ -150,14 +150,14 @@ describe('work filters', function () {
   });
 
   it('filters multiple VAs with OR semantics', async function () {
-    expect(await getConditionIds({ vaIds: ['v1', 'v2'] })).to.deep.equal([1, 2, 3, 4]);
+    expect(await getConditionIds({ vaIds: [1, 2] })).to.deep.equal([1, 2, 3, 4]);
   });
 
   it('combines different condition groups with AND semantics', async function () {
     expect(await getConditionIds({
       circleIds: [1],
       tagIds: [2],
-      vaIds: ['v1']
+      vaIds: [1]
     })).to.deep.equal([1]);
   });
 
@@ -165,7 +165,7 @@ describe('work filters', function () {
     expect(await getConditionIds({
       keyword: 'sleep',
       circleIds: [2],
-      vaIds: ['v2']
+      vaIds: [2]
     })).to.deep.equal([4]);
   });
 
@@ -185,6 +185,35 @@ describe('work filters', function () {
 
   it('matches an RJ number exactly', async function () {
     expect(await getConditionIds({ keyword: 'RJ000003' })).to.deep.equal([3]);
+    expect(await getConditionIds({ keyword: 'rj000003' })).to.deep.equal([3]);
+    expect(await getConditionIds({ keyword: '000003' })).to.deep.equal([3]);
+  });
+
+  it('fuzzy searches 4-5 and 7 digit RJ fragments', async function () {
+    await knex('staticMetadata').insert([
+      { id: 1731224, title: 'Fuzzy RJ target', circle_id: 1, nsfw: false, subtitle: false },
+      { id: 11731224, title: 'Another fuzzy RJ target', circle_id: 1, nsfw: false, subtitle: false },
+      { id: 300650, title: 'Legacy RJ target', circle_id: 1, nsfw: false, subtitle: false },
+      { id: 500, title: 'Episode 1731', circle_id: 1, nsfw: false, subtitle: false }
+    ]);
+
+    expect(await getConditionIds({ keyword: '1731' })).to.deep.equal([1731224, 11731224]);
+    expect(await getConditionIds({ keyword: '0173' })).to.deep.equal([1731224]);
+    expect(await getConditionIds({ keyword: 'RJ0173' })).to.deep.equal([1731224]);
+    expect(await getConditionIds({ keyword: 'RJ1731' })).to.deep.equal([]);
+    expect(await getConditionIds({ keyword: 'RJ3122' })).to.deep.equal([]);
+    expect(await getConditionIds({ keyword: '1731224' })).to.deep.equal([1731224, 11731224]);
+    expect(await getConditionIds({ keyword: '3006' })).to.deep.equal([300650]);
+    expect(await getConditionIds({ keyword: '01731224' })).to.deep.equal([1731224]);
+    expect(await getConditionIds({ keyword: 'Episode 1731' })).to.deep.equal([500]);
+  });
+
+  it('does not treat digits inside text as an RJ number', async function () {
+    expect(await getConditionIds({ keyword: 'sleep 2' })).to.deep.equal([4]);
+    expect(await getConditionIds({ keyword: '3' })).to.deep.equal([]);
+    expect(await getConditionIds({ keyword: '第2弹' })).to.deep.equal([]);
+    expect(await getConditionIds({ keyword: 'R18' })).to.deep.equal([]);
+    expect(await getConditionIds({ keyword: 'abc123' })).to.deep.equal([]);
   });
 });
 
