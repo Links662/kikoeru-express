@@ -8,6 +8,36 @@ const connEnv = 'development';
 const conn = require('./knexfile')[connEnv]
 const knex = require('knex')(conn);
 
+const TAG_LOCALES = Object.freeze(['ja-jp', 'zh-cn', 'zh-tw']);
+
+const syncTagNamesFromTranslations = async (
+  database = knex,
+  language = config.tagLanguage
+) => {
+  const selectedLanguage = TAG_LOCALES.includes(language) ? language : 'zh-cn';
+  return database('t_tag')
+    .whereExists(function () {
+      this.select(1)
+        .from('t_tag_translation')
+        .whereRaw('t_tag_translation.id = t_tag.id')
+        .andWhere('locale', '=', selectedLanguage)
+        .andWhere('name', '<>', '');
+    })
+    .update({
+      name: database.raw(
+        `(
+        SELECT name
+        FROM t_tag_translation
+        WHERE t_tag_translation.id = t_tag.id
+          AND locale = ?
+          AND name <> ''
+        LIMIT 1
+      )`,
+        [selectedLanguage]
+      )
+    });
+};
+
 /**
  * 给作品查询附加年龄分级和字幕筛选。
  * nsfw / subtitle 为 undefined 时表示不筛选。
@@ -90,13 +120,10 @@ const insertWorkMetadata = (work, database = knex) => database.transaction(trx =
     }))
   .then(async () => {
     for (const tag of work.tags) {
-      await trx.raw(
-        trx('t_tag')
-          .insert({
-            id: tag.id,
-            name: tag.name,
-          }).toString().replace('insert', 'insert or ignore'),
-      );
+      await trx.raw('INSERT OR IGNORE INTO t_tag(id, name) VALUES (?, ?)', [
+        tag.id,
+        tag.name
+      ]);
       await trx('r_tag_work')
         .insert({
           tag_id: tag.id,
@@ -116,7 +143,6 @@ const insertWorkMetadata = (work, database = knex) => database.transaction(trx =
       );
     }
 
-    return trx;
   }));
 
 /**
@@ -158,11 +184,10 @@ const applyWorkMetadataUpdate = async (trx, work, options = {}) => {
     // Rebuild the work's tag list from the current scrape.
     await trx('r_tag_work').where('work_id', work.id).del();
     for (const tag of work.tags) {
-      await trx.raw('INSERT OR IGNORE INTO t_tag(id, name) VALUES (?, ?)', [tag.id, tag.name]);
-      await trx('t_tag')
-        .where('id', '=', tag.id)
-        .andWhere('name', '<>', tag.name)
-        .update({ name: tag.name });
+      await trx.raw('INSERT OR IGNORE INTO t_tag(id, name) VALUES (?, ?)', [
+        tag.id,
+        tag.name
+      ]);
       await trx.raw('INSERT OR IGNORE INTO r_tag_work(tag_id, work_id) VALUES (?, ?)', [tag.id, work.id]);
     }
   }
@@ -311,9 +336,28 @@ const cleanupOrphans = async (trx, circle, tags, vas)  => {
 };
 
 /**
- * 删除没有任何作品关联的声优和社团，并清理它们的收藏记录。
+ * 删除没有任何作品关联的标签、声优和社团，并清理它们的收藏记录。
+ * 标签翻译独立保留，不随孤立标签删除。
  */
 const cleanupOrphanEntities = async (trx) => {
+  const orphanTagIds = await trx('t_tag as tag')
+    .select('tag.id')
+    .whereNotExists(function () {
+      this.select(1)
+        .from('r_tag_work as relation')
+        .whereRaw('relation.tag_id = tag.id');
+    })
+    .pluck('tag.id');
+
+  if (orphanTagIds.length > 0) {
+    const stringIds = orphanTagIds.map(id => String(id));
+    await trx('t_favourite')
+      .where('field', '=', 'tag')
+      .whereIn('item_id', stringIds)
+      .del();
+    await trx('t_tag').whereIn('id', orphanTagIds).del();
+  }
+
   const orphanVaIds = await trx('t_va as va')
     .select('va.id')
     .whereNotExists(function () {
@@ -351,6 +395,7 @@ const cleanupOrphanEntities = async (trx) => {
   }
 
   return {
+    tagCount: orphanTagIds.length,
     circleCount: orphanCircleIds.length,
     vaCount: orphanVaIds.length
   };
@@ -618,6 +663,46 @@ const getLabelsPage = async ({
     .offset(offset);
 
   return { items, totalCount, currentPage };
+};
+
+/**
+ * 将 DLsite 标签目录合并到 t_tag。
+ * tags 为 { id, locale, name } 形式的翻译行。
+ */
+const upsertTagCatalog = async (tags, database = knex) => {
+  if (!Array.isArray(tags)) throw new Error('标签目录格式无效');
+
+  const rows = tags
+    .map(tag => ({
+      id: Number(tag.id),
+      locale: tag.locale,
+      name: typeof tag.name === 'string' ? tag.name.trim() : ''
+    }))
+    .filter(tag => (
+      Number.isInteger(tag.id) &&
+      tag.id > 0 &&
+      TAG_LOCALES.includes(tag.locale) &&
+      tag.name
+    ));
+  const tagIds = [...new Set(rows.map(tag => tag.id))];
+  const existingIds = new Set(
+    (await database('t_tag_translation').distinct().whereIn('id', tagIds).pluck('id'))
+      .map(Number)
+  );
+  const inserted = tagIds.filter(id => !existingIds.has(id)).length;
+  const updated = tagIds.length - inserted;
+
+  await database.transaction(async trx => {
+    for (const tag of rows) {
+      await trx('t_tag_translation')
+        .insert(tag)
+        .onConflict(['id', 'locale'])
+        .merge(['name']);
+    }
+    await syncTagNamesFromTranslations(trx, config.tagLanguage);
+  });
+
+  return { inserted, updated };
 };
 
 /**
@@ -1011,6 +1096,8 @@ module.exports = {
   cleanupOrphanEntities,
   getWorksByConditions, getWorkConditionLabels,
   applyWorkMetadataUpdate, updateWorkMetadata, getWorksDueForMetadataRefresh,
+  upsertTagCatalog,
+  syncTagNamesFromTranslations,
   updateWorkSubtitle,
   getLabels, getLabelsPage, getMetadata, getFavourites, setFavourite,
   getRecentWorkIds,

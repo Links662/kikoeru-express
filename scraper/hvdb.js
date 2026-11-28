@@ -69,7 +69,7 @@ const scrapeWorkMetadataFromHVDB = id => new Promise((resolve, reject) => {
               work.circle.name = text;
               break;
             case 'tag.name':
-              work.tags[work.tags.length - 1].name = text;
+              work.tags[work.tags.length - 1].name = text.trim();
               break;
             case 'va.name':
               currentVaName += text;

@@ -141,7 +141,7 @@ describe('work metadata updates', function () {
       .orderBy('tag_id')
       .pluck('tag_id');
     expect(tagIds).to.deep.equal([2, 4]);
-    expect((await knex('t_tag').where('id', 2).first()).name).to.equal('Fresh tag name');
+    expect((await knex('t_tag').where('id', 2).first()).name).to.equal('Old tag name');
     expect((await knex('t_tag').where('id', 4).first()).name).to.equal('New tag');
 
     const newVa = await knex('t_va').where('name', 'New VA').first();
@@ -168,5 +168,17 @@ describe('work metadata updates', function () {
     const work = await knex('t_work').where('id', 100).first();
     expect(work.circle_id).to.equal(1);
     expect((await knex('t_circle').where('id', 1).first()).name).to.equal('Renamed circle');
+  });
+
+  it('does not overwrite an existing tag during work refresh', async function () {
+    await knex('t_tag').insert({ id: 3, name: '现有名称' });
+
+    await applyWorkMetadataUpdate(knex, metadata({
+      tags: [{ id: 3, name: '不会覆盖' }]
+    }), { refreshAll: true });
+
+    expect((await knex('t_tag').where('id', 3).first()).name).to.equal('现有名称');
+    expect(await knex('r_tag_work').where('work_id', 100).pluck('tag_id'))
+      .to.deep.equal([3]);
   });
 });

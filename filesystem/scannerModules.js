@@ -6,6 +6,7 @@ const LimitPromise = require('limit-promise');
 const axios = require('../scraper/axios.js');
 const {
   scrapeWorkMetadataFromDLsite,
+  scrapeTagCatalogFromDLsite,
   isDlsiteBlockedError
 } = require('../scraper/dlsite');
 const db = require('../database/db');
@@ -26,9 +27,11 @@ const {
 const { formatRJLabel } = require('../utils/workId');
 const { createLog, formatConsoleLog } = require('./scannerLog');
 const { config, findRootFolder } = require('../config');
+const { assertScanSubsystemProcess } = require('./workerSettings');
 
-// 只有在子进程中 process 对象才有 send() 方法
-process.send = process.send || function () {};
+const sendScanEvent = typeof process.send === 'function'
+  ? payload => process.send(payload)
+  : () => {};
 
 const tasks = [];
 const failedTasks = [];
@@ -58,7 +61,7 @@ const removeTask = (workId) => {
   if (index === -1) return;
 
   const task = tasks.splice(index, 1)[0];
-  process.send({
+  sendScanEvent({
     event: 'SCAN_TASKS',
     payload: {
       tasks
@@ -67,7 +70,7 @@ const removeTask = (workId) => {
 
   if (task.result === 'failed') {
     failedTasks.push(task);
-    process.send({
+    sendScanEvent({
       event: 'SCAN_FAILED_TASKS',
       payload: {
         failedTasks
@@ -82,7 +85,7 @@ const addLogForTask = (workId, log) => {
   if (!task) return false;
 
   task.logs.push(log);
-  process.send({
+  sendScanEvent({
     event: 'SCAN_TASKS',
     payload: {
       tasks
@@ -116,7 +119,7 @@ const addResult = (workId, result, count, message = null) => {
     count,
     log
   });
-  process.send({
+  sendScanEvent({
     event: 'SCAN_RESULTS',
     payload: {
       results
@@ -126,7 +129,7 @@ const addResult = (workId, result, count, message = null) => {
 
 const addMainLog = (log) => {
   mainLogs.push(log);
-  process.send({
+  sendScanEvent({
     event: 'SCAN_MAIN_LOGS',
     payload: {
       mainLogs
@@ -151,7 +154,7 @@ const emitTaskLog = (message, workId, options = {}) => {
 
 process.on('message', (m) => {
   if (m.emit === 'SCAN_INIT_STATE') {
-    process.send({
+    sendScanEvent({
       event: 'SCAN_INIT_STATE',
       payload: {
         tasks,
@@ -198,13 +201,12 @@ const uniqueArr = (arr) => {
  * @param {number} id work id
  * @param {number} rootFolderId 根目录稳定 ID
  * @param {string} dir 音声文件夹相对路径
- * @param {string} tagLanguage 标签语言，'ja-JP', 'zh-TW' or 'zh-CN'，默认'zh-CN'
  */
-const getMetadata = (id, rootFolderId, dir, tagLanguage) => {
+const getMetadata = (id, rootFolderId, dir) => {
   const rjLabel = formatRJLabel(id);
   emitTaskLog(`[${rjLabel}] 从 DLSite 抓取元数据...`, id, { type: 'progress' });
   
-  return scrapeWorkMetadataFromDLsite(id, tagLanguage)
+  return scrapeWorkMetadataFromDLsite(id)
     .then((metadata) => {
       const rootFolder = findRootFolder({ root_folder_id: rootFolderId });
       const absolutePath = path.join(rootFolder.path, dir);
@@ -628,8 +630,7 @@ const processFolder = async (folder, options = {}) => {
     const result = await getMetadata(
       folder.id,
       folder.rootFolderId,
-      folder.relativePath,
-      config.tagLanguage
+      folder.relativePath
     );
 
     if (result === 'failed') return 'failed';
@@ -645,7 +646,7 @@ const createParallelLimiter = () => new LimitPromise(
  */
 const performCleanup = async (folderCount, protectedWorkIds = new Set()) => {
   const removedWorkIds = [];
-  let orphanCounts = { circleCount: 0, vaCount: 0 };
+  let orphanCounts = { tagCount: 0, circleCount: 0, vaCount: 0 };
 
   await db.knex.transaction(async trx => {
     const works = await trx('t_work').select('id', 'root_folder_id', 'dir');
@@ -710,7 +711,7 @@ const runCleanupStep = async (folderCount, protectedWorkIds) => {
   emitMainLog('清理本地不再存在的音声的数据与封面图片...', { type: 'progress' });
   const result = await performCleanup(folderCount, protectedWorkIds);
   emitMainLog(
-    `清理完成，共清理 ${result.removedWorkCount} 个失效作品、${result.vaCount} 个孤立声优和 ${result.circleCount} 个孤立社团.`,
+    `清理完成，共清理 ${result.removedWorkCount} 个失效作品、${result.tagCount} 个孤立标签、${result.vaCount} 个孤立声优和 ${result.circleCount} 个孤立社团.`,
     {
     level: 'success',
     type: 'item'
@@ -875,7 +876,7 @@ const finalizeScan = async (counts, options = {}) => {
   const level = counts.failed ? 'warn' : 'success';
 
   writeConsoleLog(createLog(message, { level, type: 'summary' }));
-  process.send({ event: 'SCAN_FINISHED', payload: { message, level } });
+  sendScanEvent({ event: 'SCAN_FINISHED', payload: { message, level } });
 
   await db.knex.destroy();
   process.exit(0);
@@ -886,6 +887,8 @@ const finalizeScan = async (counts, options = {}) => {
  * @param {Object} options { coversOnly, refreshAllCovers, dryRun }
  */
 const performScan = async (options = {}) => {
+  assertScanSubsystemProcess();
+
   try {
     const limiter = createParallelLimiter();
 
@@ -939,7 +942,7 @@ const performScan = async (options = {}) => {
  * @param {options = {}} options includeVA, includeTags
  */
 const updateMetadata = (id, options = {}) => {
-  let scrapeProcessor = () => scrapeWorkMetadataFromDLsite(id, config.tagLanguage);
+  let scrapeProcessor = () => scrapeWorkMetadataFromDLsite(id);
 
   const rjLabel = formatRJLabel(id);
   addTask(id);
@@ -1017,6 +1020,8 @@ const scanSubtitleForWork = async (work, counts) => {
 };
 
 const performSubtitleScan = async () => {
+  assertScanSubsystemProcess();
+
   const limiter = createParallelLimiter();
   const works = await db.knex('t_work').select('id', 'root_folder_id', 'dir', 'subtitle');
   const counts = {
@@ -1032,7 +1037,7 @@ const performSubtitleScan = async () => {
   const message = `中文字幕扫描完成: 更新 ${counts.updated} 个，跳过 ${counts.skipped} 个，失败 ${counts.failed} 个.`;
   const level = counts.failed ? 'warn' : 'success';
   writeConsoleLog(createLog(message, { level, type: 'summary' }));
-  process.send({
+  sendScanEvent({
     event: 'SCAN_FINISHED',
     payload: {
       message,
@@ -1044,7 +1049,30 @@ const performSubtitleScan = async () => {
   process.exit(counts.failed ? 1 : 0);
 };
 
+const performTagScan = async () => {
+  assertScanSubsystemProcess();
+
+  emitMainLog('扫描 DLsite 标签列表', { type: 'phase' });
+  emitMainLog('正在抓取日文、简体中文和繁体中文标签...', { type: 'progress' });
+
+  const tags = await scrapeTagCatalogFromDLsite();
+  const counts = await db.upsertTagCatalog(tags);
+  const message = `标签列表扫描完成: 新增 ${counts.inserted} 个，更新 ${counts.updated} 个，共计 ${tags.length} 个.`;
+
+  writeConsoleLog(createLog(message, { level: 'success', type: 'summary' }));
+  sendScanEvent({
+    event: 'SCAN_FINISHED',
+    payload: {
+      message,
+      level: 'success'
+    }
+  });
+  db.knex.destroy();
+};
+
 const performUpdate = async (options = null) => {
+  assertScanSubsystemProcess();
+
   emitMainLog('刷新作品元数据', { type: 'phase' });
   const works = await db.getWorksDueForMetadataRefresh({
     batchSize: config.metadataRefreshBatchSize,
@@ -1054,7 +1082,7 @@ const performUpdate = async (options = null) => {
   if (works.length === 0) {
     const message = `没有 ${config.metadataRefreshStaleDays} 天前需要刷新的作品.`;
     writeConsoleLog(createLog(message, { level: 'success', type: 'summary' }));
-    process.send({
+    sendScanEvent({
       event: 'SCAN_FINISHED',
       payload: {
         message,
@@ -1081,7 +1109,7 @@ const performUpdate = async (options = null) => {
     : `刷新完成: 更新 ${counts.updated} 个，失败 ${counts.failed} 个.`;
   const level = paused || counts.failed ? 'warn' : 'success';
   writeConsoleLog(createLog(message, { level, type: 'summary' }));
-  process.send({
+  sendScanEvent({
     event: 'SCAN_FINISHED',
     payload: {
       message,
@@ -1134,6 +1162,7 @@ const refreshWorks = async (works, limiter, processor) => {
 module.exports = {
   performScan,
   performUpdate,
+  performTagScan,
   performSubtitleScan,
   planMovedWorkRemap,
   // 下面几个主要给测试用（封面维护的核心逻辑，不碰数据库）
