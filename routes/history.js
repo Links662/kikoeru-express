@@ -30,32 +30,27 @@ router.put('/',
     const workId = parseInt(req.body.work_id);
     const fileIndex = parseInt(req.body.file_index);
 
-    try {
-      await db.insertHistory(
-        username,
-        workId,
-        fileIndex,
-        req.body.file_name,
-        parseInt(req.body.play_time),
-        parseInt(req.body.total_time)
-      );
+    await db.insertHistory(
+      username,
+      workId,
+      fileIndex,
+      req.body.file_name,
+      parseInt(req.body.play_time),
+      parseInt(req.body.total_time)
+    );
 
-      // 写入成功后只通知该账号，主界面的历史列表可以立即做增量更新。
-      const history = normalizeHistoryRecord(
-        await db.getHistoryByWorkId(username, workId, fileIndex)
-      );
-      if (history) {
-        emitToUser(username, 'HISTORY_UPDATED', {
-          history,
-          limit: config.recentCount
-        });
-      }
-
-      res.send({ message: '历史记录添加成功' });
-    } catch (err) {
-      res.status(500).send({ error: '添加失败，服务器错误' });
-      console.error(err);
+    // 写入成功后只通知该账号，主界面的历史列表可以立即做增量更新。
+    const history = normalizeHistoryRecord(
+      await db.getHistoryByWorkId(username, workId, fileIndex)
+    );
+    if (history) {
+      emitToUser(username, 'HISTORY_UPDATED', {
+        history,
+        limit: config.recentCount
+      });
     }
+
+    res.send({ message: '历史记录添加成功' });
   }
 );
 
@@ -67,20 +62,15 @@ router.get('/getByWorkIdIndex',
 
     const username = config.auth ? req.user.name : 'admin';
 
-    try {
-      const history = normalizeHistoryRecord(
-        await db.getHistoryByWorkId(
-          username,
-          req.query.work_id,
-          req.query.file_index
-        )
-      );
+    const history = normalizeHistoryRecord(
+      await db.getHistoryByWorkId(
+        username,
+        req.query.work_id,
+        req.query.file_index
+      )
+    );
 
-      res.send(history);
-    } catch (err) {
-      console.error(err);
-      res.status(500).send({ error: '服务器错误' });
-    }
+    res.send(history);
   }
 );
 
@@ -89,16 +79,11 @@ router.get('/recent',
     if (!isValidRequest(req, res)) return;
     const username = config.auth ? req.user.name : 'admin';
 
-    try {
-      const history = (
-        await db.getHistoryGroupByWorkId(username, config.recentCount)
-      ).map(normalizeHistoryRecord);
+    const history = (
+      await db.getHistoryGroupByWorkId(username, config.recentCount)
+    ).map(normalizeHistoryRecord);
 
-      res.send(history);
-    } catch (err) {
-      console.error(err);
-      res.status(500).send({ error: '服务器错误' });
-    }
+    res.send(history);
   }
 );
 
@@ -107,13 +92,8 @@ router.delete('/recent',
     if (!isValidRequest(req, res)) return;
     const username = config.auth ? req.user.name : 'admin';
 
-    try {
-      await db.deleteHistoryByUserName(username);
-      res.send({ message: '历史记录已清空' });
-    } catch (err) {
-      console.error(err);
-      res.status(500).send({ error: '服务器错误' });
-    }
+    await db.deleteHistoryByUserName(username);
+    res.send({ message: '历史记录已清空' });
   }
 );
 

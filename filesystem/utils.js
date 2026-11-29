@@ -163,7 +163,7 @@ async function* getFolderList(rootFolder, current = '', depth = 0, callback = fu
         if (err.path && !err.path.endsWith('System Volume Information')) {
           callback(`无法访问 ${err.path}`, {
             level: 'warn',
-            type: 'detail'
+            type: 'entry'
           })
         }
       } else {
@@ -398,11 +398,21 @@ const saveCoverImageToDisk = (stream, id, type) => new Promise((resolve, reject)
  * 清理下载中断留下的 .part 半成品。
  */
 const removeTemporaryCoverFiles = async () => {
-  const entries = await fs.promises.readdir(config.coverFolderDir).catch(() => []);
+  let entries;
+  try {
+    entries = await fs.promises.readdir(config.coverFolderDir);
+  } catch (err) {
+    if (err.code === 'ENOENT') return;
+    throw err;
+  }
   const temporaryFiles = entries.filter(name => name.endsWith('.jpg.part'));
 
   for (const name of temporaryFiles) {
-    await fs.promises.unlink(path.join(config.coverFolderDir, name)).catch(() => {});
+    try {
+      await fs.promises.unlink(path.join(config.coverFolderDir, name));
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+    }
   }
 };
 

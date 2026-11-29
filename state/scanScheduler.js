@@ -3,6 +3,11 @@ const scannerState = require('./scannerState');
 const { formatDateTime, getDefaultTimezone, getNextRun } = require('../utils/cron');
 
 const MAX_TIMEOUT = 2147483647;
+const TERMINAL_TRIGGER_STATUSES = Object.freeze({
+  finished: 'finished',
+  error: 'failed',
+  terminated: 'terminated'
+});
 
 const createScanScheduler = (options = {}) => {
   const db = options.database || database;
@@ -15,6 +20,7 @@ const createScanScheduler = (options = {}) => {
   const listeners = [];
   const entries = new Map();
   const timers = new Map();
+  const reportedTaskStatuses = new Map();
   let started = false;
   let generation = 0;
 
@@ -94,9 +100,7 @@ const createScanScheduler = (options = {}) => {
       status = scanner.startScan(automation.type, {
         type: 'automation',
         automationId: automation.id
-      })
-        ? 'started'
-        : 'skipped_busy';
+      });
     } catch (err) {
       status = 'error';
       console.error(`扫描自动化 ${id} 启动失败:`, err);
@@ -116,6 +120,44 @@ const createScanScheduler = (options = {}) => {
 
     if (started && token === generation) {
       armTimer(automation, token);
+    }
+  };
+
+  const recordAutomationTaskStatus = async (state) => {
+    const task = state && state.currentTask;
+    const source = task && task.source;
+    const triggerStatus = task && TERMINAL_TRIGGER_STATUSES[task.status];
+    if (
+      !started ||
+      !task ||
+      !source ||
+      source.type !== 'automation' ||
+      !Number.isInteger(source.automationId) ||
+      !triggerStatus
+    ) {
+      return;
+    }
+
+    const statusKey = `${task.id}:${triggerStatus}`;
+    if (reportedTaskStatuses.get(source.automationId) === statusKey) return;
+
+    const triggeredAt = task.queuedAt || now().toISOString();
+    try {
+      await db.updateScanAutomationTrigger(source.automationId, {
+        status: triggerStatus,
+        triggeredAt
+      });
+      reportedTaskStatuses.set(source.automationId, statusKey);
+      publish('SCAN_AUTOMATION_UPDATED', {
+        automationId: source.automationId,
+        status: triggerStatus,
+        triggeredAt
+      });
+    } catch (err) {
+      console.error(
+        `扫描自动化 ${source.automationId} 完成状态写入失败:`,
+        err
+      );
     }
   };
 
@@ -174,6 +216,15 @@ const createScanScheduler = (options = {}) => {
   };
 
   const refresh = () => reload(true);
+
+  if (typeof scanner.onEvent === 'function') {
+    scanner.onEvent((event, payload) => {
+      if (event === 'SCAN_STATE') {
+        return recordAutomationTaskStatus(payload);
+      }
+      return undefined;
+    });
+  }
 
   return {
     start,

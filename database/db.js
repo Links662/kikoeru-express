@@ -172,57 +172,43 @@ const applyWorkMetadataUpdate = async (trx, work, options = {}) => {
       .update(dynamicUpdate);
   }
 
-  if (options.includeVA || options.refreshAll) {
-    await trx('r_va_work').where('work_id', work.id).del();
-    for (const va of work.vas) {
-      const vaId = await getOrCreateVaId(trx, va.name);
-      if (vaId === null) continue;
-      await trx.raw('INSERT OR IGNORE INTO r_va_work(va_id, work_id) VALUES (?, ?)', [vaId, work.id]);
-    }
-  }
-  if (options.includeTags || options.refreshAll) {
-    // Rebuild the work's tag list from the current scrape.
-    await trx('r_tag_work').where('work_id', work.id).del();
-    for (const tag of work.tags) {
-      await trx.raw('INSERT OR IGNORE INTO t_tag(id, name) VALUES (?, ?)', [
-        tag.id,
-        tag.name
-      ]);
-      await trx.raw('INSERT OR IGNORE INTO r_tag_work(tag_id, work_id) VALUES (?, ?)', [tag.id, work.id]);
-    }
+  await trx('r_va_work').where('work_id', work.id).del();
+  for (const va of work.vas) {
+    const vaId = await getOrCreateVaId(trx, va.name);
+    if (vaId === null) continue;
+    await trx.raw('INSERT OR IGNORE INTO r_va_work(va_id, work_id) VALUES (?, ?)', [vaId, work.id]);
   }
 
-  // Fix a bug caused by DLsite changes
-  if (options.includeNSFW) {
-    await trx('t_work')
+  // Rebuild the work's tag list from the current scrape.
+  await trx('r_tag_work').where('work_id', work.id).del();
+  for (const tag of work.tags) {
+    await trx.raw('INSERT OR IGNORE INTO t_tag(id, name) VALUES (?, ?)', [
+      tag.id,
+      tag.name
+    ]);
+    await trx.raw('INSERT OR IGNORE INTO r_tag_work(tag_id, work_id) VALUES (?, ?)', [tag.id, work.id]);
+  }
+
+  const workUpdate = {
+    nsfw: work.nsfw,
+    title: work.title,
+    release: work.release,
+  };
+
+  if (work.circle && work.circle.id !== undefined && work.circle.id !== null && work.circle.name) {
+    await trx.raw('INSERT OR IGNORE INTO t_circle(id, name) VALUES (?, ?)', [
+      work.circle.id,
+      work.circle.name
+    ]);
+    await trx('t_circle')
+      .where('id', '=', work.circle.id)
+      .update({ name: work.circle.name });
+    workUpdate.circle_id = work.circle.id;
+  }
+
+  await trx('t_work')
     .where('id', '=', work.id)
-    .update({
-      nsfw: work.nsfw
-    });
-  }
-
-  if (options.refreshAll) {
-    const workUpdate = {
-      nsfw: work.nsfw,
-      title: work.title,
-      release: work.release,
-    };
-
-    if (work.circle && work.circle.id !== undefined && work.circle.id !== null && work.circle.name) {
-      await trx.raw('INSERT OR IGNORE INTO t_circle(id, name) VALUES (?, ?)', [
-        work.circle.id,
-        work.circle.name
-      ]);
-      await trx('t_circle')
-        .where('id', '=', work.circle.id)
-        .update({ name: work.circle.name });
-      workUpdate.circle_id = work.circle.id;
-    }
-
-    await trx('t_work')
-      .where('id', '=', work.id)
-      .update(workUpdate);
-  }
+    .update(workUpdate);
 };
 
 /**
@@ -233,7 +219,11 @@ const updateWorkMetadata = (work, options = {}) => knex.transaction(
   trx => applyWorkMetadataUpdate(trx, work, options)
 );
 
-const getWorksDueForMetadataRefresh = async ({
+const deferWorkRefresh = (id, updateTime, database = knex) => database('t_work')
+  .where('id', '=', id)
+  .update({ update_time: updateTime });
+
+const getWorksDueForMetadataScan = async ({
   batchSize,
   staleDays,
   now = Date.now()
@@ -1176,8 +1166,8 @@ module.exports = {
   knex, applyWorkFilters, applyWorkConditions, insertWorkMetadata, getWorkMetadata, removeWork,
   cleanupOrphanEntities,
   getWorksByConditions, getWorkConditionLabels,
-  applyWorkMetadataUpdate, updateWorkMetadata,
-  getWorksDueForMetadataRefresh,
+  applyWorkMetadataUpdate, updateWorkMetadata, deferWorkRefresh,
+  getWorksDueForMetadataScan,
   upsertTagCatalog,
   syncTagNamesFromTranslations,
   updateWorkSubtitle,

@@ -3,17 +3,18 @@ const chai = require('chai');
 const expect = chai.expect;
 const { createScanScheduler } = require('../state/scanScheduler');
 
-const createHarness = (startScanResult = true) => {
+const createHarness = (startScanResult = 'started') => {
   let current = new Date('2026-11-28T00:00:00.000Z');
   let timerId = 0;
   const scheduled = [];
   const scannerCalls = [];
   const triggerUpdates = [];
+  let scannerEventHandler = null;
 
   const database = {
     getScanAutomations: async () => ([{
       id: 7,
-      type: 'subtitles',
+      type: 'update',
       cronExpression: '0 3 * * *',
       enabled: true,
       lastTriggeredAt: null,
@@ -28,6 +29,9 @@ const createHarness = (startScanResult = true) => {
     startScan: (kind, source) => {
       scannerCalls.push({ kind, source });
       return startScanResult;
+    },
+    onEvent: handler => {
+      scannerEventHandler = handler;
     }
   };
   const scheduler = createScanScheduler({
@@ -48,6 +52,7 @@ const createHarness = (startScanResult = true) => {
     scheduled,
     scannerCalls,
     triggerUpdates,
+    emitScanState: state => scannerEventHandler('SCAN_STATE', state),
     advanceTo: value => {
       current = new Date(value);
     }
@@ -56,7 +61,7 @@ const createHarness = (startScanResult = true) => {
 
 describe('scan scheduler', function () {
   it('starts the configured scan operation and schedules its next run', async function () {
-    const harness = createHarness(true);
+    const harness = createHarness('started');
     await harness.scheduler.start();
 
     expect(harness.scheduled[0].delay).to.equal(19 * 60 * 60 * 1000);
@@ -65,7 +70,7 @@ describe('scan scheduler', function () {
     await harness.scheduled[0].callback();
 
     expect(harness.scannerCalls).to.deep.equal([{
-      kind: 'subtitles',
+      kind: 'update',
       source: {
         type: 'automation',
         automationId: 7
@@ -80,13 +85,52 @@ describe('scan scheduler', function () {
     harness.scheduler.stop();
   });
 
-  it('records a skipped trigger when another scan is running', async function () {
-    const harness = createHarness(false);
+  it('records a queued trigger when another scan is running', async function () {
+    const harness = createHarness('queued');
     await harness.scheduler.start();
     harness.advanceTo('2026-11-28T19:00:00.000Z');
     await harness.scheduled[0].callback();
 
-    expect(harness.triggerUpdates[0].status).to.equal('skipped_busy');
+    expect(harness.triggerUpdates[0].status).to.equal('queued');
+    harness.scheduler.stop();
+  });
+
+  it('records the terminal status when a queued automation finishes', async function () {
+    const harness = createHarness('queued');
+    await harness.scheduler.start();
+    harness.advanceTo('2026-11-28T19:00:00.000Z');
+    await harness.scheduled[0].callback();
+
+    await harness.emitScanState({
+      currentTask: {
+        id: 2,
+        kind: 'scan',
+        source: {
+          type: 'automation',
+          automationId: 7
+        },
+        status: 'finished',
+        queuedAt: '2026-11-28T19:00:00.000Z',
+        finishedAt: '2026-11-28T19:30:00.000Z'
+      },
+      queue: []
+    });
+
+    expect(harness.triggerUpdates[1]).to.deep.equal({
+      id: 7,
+      status: 'finished',
+      triggeredAt: '2026-11-28T19:00:00.000Z'
+    });
+    harness.scheduler.stop();
+  });
+
+  it('records a duplicate queue trigger as skipped', async function () {
+    const harness = createHarness('skipped_duplicate');
+    await harness.scheduler.start();
+    harness.advanceTo('2026-11-28T19:00:00.000Z');
+    await harness.scheduled[0].callback();
+
+    expect(harness.triggerUpdates[0].status).to.equal('skipped_duplicate');
     harness.scheduler.stop();
   });
 });

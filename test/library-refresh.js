@@ -1,0 +1,131 @@
+// eslint-disable-next-line node/no-unpublished-require
+const chai = require('chai');
+const expect = chai.expect;
+const {
+  createLibraryRefresh
+} = require('../filesystem/scanner/libraryRefresh');
+const {
+  WORK_OPERATION_PLANS
+} = require('../filesystem/scanner/contracts');
+
+const immediateLimiter = {
+  call: (operation, ...args) => operation(...args)
+};
+
+const createOutput = () => {
+  return {
+    recordResult: () => {},
+    forWork: () => ({ error: () => {} })
+  };
+};
+
+describe('library refresh orchestration', function () {
+  it('runs the same work plan and aggregates operation outcomes', async function () {
+    const works = [{ id: 100001 }, { id: 100002 }];
+    const calls = [];
+    const output = createOutput();
+    const refresh = createLibraryRefresh({
+      getDueWorks: async () => works,
+      processWork: async (work, plan, context) => {
+        calls.push({ work, plan, context });
+        if (work.id === 100001) {
+          return {
+            workId: work.id,
+            outcomes: {
+              metadata: 'updated',
+              subtitle: 'skipped',
+              cover: 'repaired'
+            }
+          };
+        }
+        return {
+          workId: work.id,
+          outcomes: {
+            metadata: 'failed',
+            subtitle: 'updated',
+            cover: 'failed'
+          }
+        };
+      },
+      createLimiter: () => immediateLimiter,
+      prepareCovers: async () => {},
+      output,
+      assertWorker: () => {}
+    });
+
+    const result = await refresh();
+
+    expect(calls.map(call => call.work)).to.deep.equal(works);
+    expect(calls.every(call => (
+      call.plan === WORK_OPERATION_PLANS.libraryRefresh
+    ))).to.equal(true);
+    expect(calls[0].context).to.equal(calls[1].context);
+    expect(result).to.deep.equal({
+      stages: [{
+        stage: 'metadata',
+        succeeded: 1,
+        skipped: 0,
+        failed: 1,
+        pending: 0
+      }, {
+        stage: 'subtitle',
+        succeeded: 1,
+        skipped: 1,
+        failed: 0,
+        pending: 0
+      }, {
+        stage: 'cover',
+        succeeded: 1,
+        skipped: 0,
+        failed: 1,
+        pending: 0
+      }]
+    });
+  });
+
+  it('returns zero counts when no work is selected', async function () {
+    const output = createOutput();
+    const refresh = createLibraryRefresh({
+      getDueWorks: async () => [],
+      createLimiter: () => immediateLimiter,
+      prepareCovers: async () => {},
+      output,
+      assertWorker: () => {}
+    });
+
+    const result = await refresh();
+
+    expect(result.stages[0]).to.deep.equal({
+      stage: 'metadata',
+      succeeded: 0,
+      skipped: 0,
+      failed: 0,
+      pending: 0
+    });
+  });
+
+  it('reports blocked metadata as pending for every affected work', async function () {
+    const output = createOutput();
+    const refresh = createLibraryRefresh({
+      getDueWorks: async () => [{ id: 100001 }, { id: 100002 }],
+      processWork: async work => ({
+        workId: work.id,
+        outcomes: {
+          metadata: 'blocked',
+          subtitle: 'skipped',
+          cover: 'skipped'
+        }
+      }),
+      createLimiter: () => immediateLimiter,
+      prepareCovers: async () => {},
+      output,
+      assertWorker: () => {}
+    });
+
+    const result = await refresh();
+
+    expect(result.stages[0].pending).to.equal(2);
+    expect(result.stages[1].skipped).to.equal(2);
+    expect(result.stages[2].skipped).to.equal(2);
+  });
+});

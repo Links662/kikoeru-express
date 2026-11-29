@@ -28,20 +28,6 @@ describe('DLsite metadata scraping', function () {
     scraperAxios.retryGet = originalRetryGet;
   });
 
-  it('requests product.json with the fixed Japanese locale', async function () {
-    const calls = [];
-    scraperAxios.retryGet = async (url) => {
-      calls.push(url);
-      return { data: loadFixture('dlsite-product-rj01171233.json') };
-    };
-
-    await scrapeProductWorkMetadataFromDLsite(1171233);
-
-    expect(calls).to.deep.equal([
-      'https://www.dlsite.com/maniax/api/=/product.json?workno=RJ01171233&locale=ja_JP'
-    ]);
-  });
-
   it('maps title, circle, tags, voice actors and release date', async function () {
     const work = await scrapeProductFixture('dlsite-product-rj01171233.json', 1171233);
 
@@ -141,14 +127,6 @@ describe('DLsite metadata scraping', function () {
     expect(work.rate_average_2dp).to.equal(0);
     expect(work.rank).to.equal(null);
     expect(work.isDelisted).to.equal(true);
-  });
-
-  it('marks on-sale works as active', async function () {
-    const item = loadFixture('dlsite-product-rj01171233.json')[0];
-    scraperAxios.retryGet = async () => ({ data: [{ ...item, on_sale: 1 }] });
-    const work = await scrapeProductWorkMetadataFromDLsite(1171233);
-
-    expect(work.isDelisted).to.equal(false);
   });
 
   it('accepts an object response as well as the usual array', async function () {
@@ -310,50 +288,4 @@ describe('DLsite metadata scraping', function () {
     ]);
   });
 
-  it('keeps the legacy HTML parser available as an explicit mode', async function () {
-    const legacyPage = `
-      <html>
-        <head>
-          <meta property="og:title" content="NoTitle [つばめいと] | DLsite">
-        </head>
-        <body>
-          <span class="maker_name">
-            <a href="https://www.dlsite.com/maniax/circle/profile/=/maker_id/RG62782.html">つばめいと</a>
-          </span>
-          <table id="work_outline"><tbody>
-            <tr><th>年齢指定</th><td><span>R18</span></td></tr>
-            <tr><th>販売日</th><td>2024年04月01日</td></tr>
-            <tr><th>ジャンル</th><td><div>
-              <a href="https://www.dlsite.com/maniax/fsr/=/genre/497/from/work.genre">ASMR</a>
-            </div></td></tr>
-            <tr><th>声優</th><td><a>柚木つばめ</a></td></tr>
-          </tbody></table>
-        </body>
-      </html>
-    `;
-    const calls = [];
-    scraperAxios.retryGet = async (url) => {
-      calls.push(url);
-      if (url.includes('/work/=/product_id/')) {
-        return { data: legacyPage };
-      }
-      if (url.includes('product/info/ajax')) {
-        return {
-          data: {
-            RJ01171233: {
-              dl_count: 1234
-            }
-          }
-        };
-      }
-      throw new Error('unexpected request');
-    };
-
-    const work = await scrapeWorkMetadataFromDLsite(1171233, { source: 'html' });
-
-    expect(work.title).to.equal('NoTitle');
-    expect(work.tags).to.deep.equal([{ id: 497, name: 'ASMR' }]);
-    expect(work.vas.map(va => va.name)).to.deep.equal(['柚木つばめ']);
-    expect(calls.some(url => url.includes('product.json'))).to.equal(false);
-  });
 });

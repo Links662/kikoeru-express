@@ -9,111 +9,108 @@ const jschardet = require('jschardet');
 const { getTrackList } = require('../filesystem/utils');
 const { isValidRequest } = require('./utils/validate')
 
+const loadWorkTracks = async (id) => {
+  const work = await db.knex('t_work')
+    .select('root_folder_id', 'dir')
+    .where('id', '=', id)
+    .first();
+  if (!work) return null;
+
+  const rootFolder = findRootFolder(work);
+  if (!rootFolder) return { work, rootFolder: null, tracks: [] };
+
+  return {
+    work,
+    rootFolder,
+    tracks: await getTrackList(id, path.join(rootFolder.path, work.dir))
+  };
+};
+
+const sendRootFolderError = (res, work) => res.status(500).send({
+  error: `找不到根目录 #${work.root_folder_id}，请检查存储管理设置`
+});
+
+const sendTrackIndexError = res => res.status(404).send({
+  error: '文件索引不存在，请刷新后重试'
+});
+
 router.get('/stream/:id/:index',
   param('id').isInt(),
   param('index').isInt(),
-  (req, res, next) => {
+  async (req, res) => {
     if(!isValidRequest(req, res)) return;
 
-    db.knex('t_work')
-      .select('root_folder_id', 'dir')
-      .where('id', '=', req.params.id)
-      .first()
-      .then((work) => {
-        const rootFolder = findRootFolder(work);
-        if (rootFolder) {
-          getTrackList(req.params.id, path.join(rootFolder.path, work.dir))
-            .then((tracks) => {
-              const track = tracks[req.params.index];
+    const location = await loadWorkTracks(req.params.id);
+    if (!location) return res.status(404).send({ error: '作品不存在' });
+    if (!location.rootFolder) return sendRootFolderError(res, location.work);
 
-              const fileName = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
-              const extName = path.extname(fileName);
-              if (extName === '.txt' || extName === '.lrc') {
-                const fileBuffer = fs.readFileSync(fileName);
-                const charsetMatch = jschardet.detect(fileBuffer).encoding;
-                if (charsetMatch) {
-                  res.setHeader('Content-Type', `text/plain; charset=${charsetMatch}`);
-                }
-              }
-              if (extName === '.flac') {
-                // iOS不支持audio/x-flac
-                res.setHeader('Content-Type', `audio/flac`);
-              }
+    const track = location.tracks[Number(req.params.index)];
+    if (!track) return sendTrackIndexError(res);
 
-              res.sendFile(fileName);
-            })
-            .catch(err => next(err));
-        } else {
-          res.status(500).send({error: `找不到根目录 #${work.root_folder_id}，请检查存储管理设置.`});
-        }
-      })
-      .catch(err => next(err));
+    const fileName = path.join(
+      location.rootFolder.path,
+      location.work.dir,
+      track.subtitle || '',
+      track.title
+    );
+    const extName = path.extname(fileName);
+    if (extName === '.txt' || extName === '.lrc') {
+      const charset = jschardet.detect(fs.readFileSync(fileName)).encoding;
+      if (charset) {
+        res.setHeader('Content-Type', `text/plain; charset=${charset}`);
+      }
+    }
+    if (extName === '.flac') {
+      // iOS 不支持 audio/x-flac
+      res.setHeader('Content-Type', 'audio/flac');
+    }
+
+    res.sendFile(fileName);
 });
 
 router.get('/download/:id/:index',
   param('id').isInt(),
   param('index').isInt(),
-  (req, res, next) => {
+  async (req, res) => {
     if(!isValidRequest(req, res)) return;
 
-    db.knex('t_work')
-      .select('root_folder_id', 'dir')
-      .where('id', '=', req.params.id)
-      .first()
-      .then((work) => {
-        const rootFolder = findRootFolder(work);
-        if (rootFolder) {
-          getTrackList(req.params.id, path.join(rootFolder.path, work.dir))
-            .then((tracks) => {
-              const track = tracks[req.params.index];
+    const location = await loadWorkTracks(req.params.id);
+    if (!location) return res.status(404).send({ error: '作品不存在' });
+    if (!location.rootFolder) return sendRootFolderError(res, location.work);
 
-              res.download(path.join(rootFolder.path, work.dir, track.subtitle || '', track.title));
-            })
-            .catch(err => next(err));
-        } else {
-          res.status(500).send({error: `找不到根目录 #${work.root_folder_id}，请检查存储管理设置.`});
-        }
-      });
+    const track = location.tracks[Number(req.params.index)];
+    if (!track) return sendTrackIndexError(res);
+
+    res.download(path.join(
+      location.rootFolder.path,
+      location.work.dir,
+      track.subtitle || '',
+      track.title
+    ));
 });
 
 router.get('/check-lrc/:id/:index',
   param('id').isInt(),
   param('index').isInt(),
-  (req, res, next) => {
+  async (req, res) => {
     if(!isValidRequest(req, res)) return;
 
-    db.knex('t_work')
-      .select('root_folder_id', 'dir')
-      .where('id', '=', req.params.id)
-      .first()
-      .then((work) => {
-        const rootFolder = findRootFolder(work);
-        if (rootFolder) {
-          getTrackList(req.params.id, path.join(rootFolder.path, work.dir))
-            .then((tracks) => {
-              const track = tracks[req.params.index];
-              const fileLoc = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
-              const lrcFileLoc = fileLoc.substr(0, fileLoc.lastIndexOf(".")) + ".lrc";
+    const location = await loadWorkTracks(req.params.id);
+    if (!location) return res.status(404).send({ error: '作品不存在' });
+    if (!location.rootFolder) return sendRootFolderError(res, location.work);
 
-              if (!fs.existsSync(lrcFileLoc)) {
-                res.send({result: false, message:'不存在歌词文件', hash: ''});
-              } else {
-                const lrcFileName = track.title.substr(0, track.title.lastIndexOf(".")) + ".lrc";
-                const subtitleToFind = track.subtitle;
-                // 文件名、子目录名相同
-                tracks.forEach(trackItem => {
-                  if (trackItem.title === lrcFileName && subtitleToFind === trackItem.subtitle) {
-                      res.send({result: true, message:'找到歌词文件', hash: trackItem.hash});
-                  }
-                })
-              }
-            })
-            .catch(err => next(err));
-        } else {
-          res.status(500).send({error: `找不到根目录 #${work.root_folder_id}，请检查存储管理设置.`});
-        }
-      })
-      .catch(err => next(err));
+    const track = location.tracks[Number(req.params.index)];
+    if (!track) return sendTrackIndexError(res);
+
+    const lrcFileName = `${path.parse(track.title).name}.lrc`;
+    const lrcTrack = location.tracks.find(trackItem => (
+      trackItem.title === lrcFileName &&
+      trackItem.subtitle === track.subtitle
+    ));
+
+    return res.send(lrcTrack
+      ? { result: true, message: '找到歌词文件', hash: lrcTrack.hash }
+      : { result: false, message: '不存在歌词文件', hash: '' });
 });
 
 module.exports = router;

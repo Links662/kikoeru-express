@@ -1,0 +1,96 @@
+const { config } = require('../../config');
+const { assertScanSubsystemProcess } = require('../scanWorkerGuard');
+const { createParallelLimiter } = require('./concurrency');
+const { prepareCoverEnvironment } = require('./coverOperation');
+const { singleProc } = require('./librarySingleProc');
+const {
+  WORK_OPERATION_PLANS,
+  classifyOperationOutcome,
+  createScanStageResult,
+  createScanTaskSummary
+} = require('./contracts');
+const reporter = require('./reporter');
+
+const createStageCounts = () => ({
+  succeeded: 0,
+  skipped: 0,
+  failed: 0,
+  pending: 0
+});
+
+const createLibraryRefresh = ({
+  processWork = singleProc,
+  getDueWorks = null,
+  createLimiter = createParallelLimiter,
+  prepareCovers = prepareCoverEnvironment,
+  output = reporter,
+  assertWorker = assertScanSubsystemProcess
+} = {}) => async () => {
+  assertWorker();
+
+  const selectDueWorks = getDueWorks || require('../../database/db')
+    .getWorksDueForMetadataScan;
+  const works = await selectDueWorks({
+    batchSize: config.metadataScanBatchSize,
+    staleDays: config.metadataScanStaleDays
+  });
+  const counts = {
+    metadata: createStageCounts(),
+    subtitle: createStageCounts(),
+    cover: createStageCounts()
+  };
+  const limiter = createLimiter();
+  const context = {
+    metadataState: { blocked: false }
+  };
+
+  await prepareCovers();
+
+  const recordOutcome = (workId, stage, status) => {
+    const category = classifyOperationOutcome(status);
+    counts[stage][category] += 1;
+    if (category !== 'skipped') {
+      output.recordResult(
+        workId,
+        status,
+        counts[stage][category],
+        `${stage}: ${status}`
+      );
+    }
+  };
+
+  const recordWorkOutcomes = (workId, outcomes) => {
+    for (const [operation, status] of Object.entries(outcomes)) {
+      recordOutcome(workId, operation, status);
+    }
+  };
+
+  await Promise.all(works.map(work => limiter.call(async () => {
+    try {
+      const result = await processWork(
+        work,
+        WORK_OPERATION_PLANS.libraryRefresh,
+        context
+      );
+      recordWorkOutcomes(work.id, result.outcomes);
+    } catch (err) {
+      output.forWork(work.id).error(`单作品刷新失败: ${err.message}`);
+      counts.metadata.failed += 1;
+      counts.subtitle.failed += 1;
+      counts.cover.failed += 1;
+    }
+  })));
+
+  return createScanTaskSummary([
+    createScanStageResult('metadata', counts.metadata),
+    createScanStageResult('subtitle', counts.subtitle),
+    createScanStageResult('cover', counts.cover)
+  ]);
+};
+
+const libraryRefresh = createLibraryRefresh();
+
+module.exports = {
+  createLibraryRefresh,
+  libraryRefresh
+};

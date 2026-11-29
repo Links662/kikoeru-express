@@ -6,7 +6,7 @@ const knexFactory = require('knex');
 const path = require('path');
 const sqlite3 = require('sqlite3');
 
-const { getWorksDueForMetadataRefresh } = require('../database/db');
+const { getWorksDueForMetadataScan } = require('../database/db');
 
 const DAY = 24 * 60 * 60 * 1000;
 const sqliteTime = time => new Date(time)
@@ -26,7 +26,7 @@ const all = (database, sql) => new Promise((resolve, reject) => {
   database.all(sql, (error, rows) => error ? reject(error) : resolve(rows));
 });
 
-describe('metadata refresh selection', function () {
+describe('metadata scan selection rules', function () {
   let database;
   const now = 2_000_000_000_000;
 
@@ -56,7 +56,7 @@ describe('metadata refresh selection', function () {
   });
 
   it('selects never-updated works first, then the oldest stale works up to the batch limit', async function () {
-    const works = await getWorksDueForMetadataRefresh({
+    const works = await getWorksDueForMetadataScan({
       batchSize: 3,
       staleDays: 7,
       now
@@ -66,7 +66,7 @@ describe('metadata refresh selection', function () {
   });
 
   it('does not select works updated within the configured interval', async function () {
-    const works = await getWorksDueForMetadataRefresh({
+    const works = await getWorksDueForMetadataScan({
       batchSize: 10,
       staleDays: 7,
       now

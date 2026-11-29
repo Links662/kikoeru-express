@@ -1,0 +1,121 @@
+// eslint-disable-next-line node/no-unpublished-require
+const chai = require('chai');
+const expect = chai.expect;
+const { EventEmitter } = require('events');
+const scannerState = require('../state/scannerState');
+const { createScannerState } = scannerState;
+
+const createHarness = () => {
+  const workers = [];
+  const sentMessages = [];
+  const events = [];
+  const state = createScannerState({
+    fork: () => {
+      const worker = new EventEmitter();
+      worker.send = message => sentMessages.push(message);
+      workers.push(worker);
+      return worker;
+    },
+    now: () => '2026-11-29T12:00:00.000Z',
+    console: { error: () => {} }
+  });
+  state.onEvent((event, payload) => events.push({ event, payload }));
+  return { state, workers, sentMessages, events };
+};
+
+describe('scanner state', function () {
+  it('rejects unknown scan kinds instead of falling back to scan', function () {
+    expect(() => scannerState.startScan('unknown')).to.throw(
+      '未知扫描类型: unknown'
+    );
+  });
+
+  it('queues automatic tasks by type and rejects manual tasks while busy', function () {
+    const harness = createHarness();
+
+    expect(harness.state.startScan('scan')).to.equal('started');
+    expect(harness.state.startScan('update', {
+      type: 'automation',
+      automationId: 7
+    })).to.equal('queued');
+    expect(harness.state.startScan('update', {
+      type: 'automation',
+      automationId: 8
+    })).to.equal('skipped_duplicate');
+    expect(harness.state.startScan('tags')).to.equal('rejected_busy');
+
+    const queued = harness.state.getState().queue;
+    expect(queued).to.have.length(1);
+    expect(queued[0]).to.deep.include({
+      id: 2,
+      kind: 'update',
+      source: {
+        type: 'automation',
+        automationId: 7
+      },
+      status: 'queued',
+      queuedAt: '2026-11-29T12:00:00.000Z'
+    });
+  });
+
+  it('starts the next queued automatic task when the current task exits', function () {
+    const harness = createHarness();
+    harness.state.startScan('scan');
+    harness.state.startScan('tags', {
+      type: 'automation',
+      automationId: 7
+    });
+
+    harness.workers[0].emit('message', {
+      event: 'SCAN_FINISHED',
+      payload: {
+        summary: {
+          stages: [{
+            stage: 'scan',
+            succeeded: 1,
+            skipped: 0,
+            failed: 0,
+            pending: 0
+          }]
+        }
+      }
+    });
+    harness.workers[0].emit('exit', 0);
+
+    expect(harness.workers).to.have.length(2);
+    expect(harness.events.every(event => (
+      event.event === 'SCAN_STATE'
+    ))).to.equal(true);
+    expect(harness.state.getState().currentTask).to.include({
+      status: 'running',
+      kind: 'tags'
+    });
+    expect(harness.state.getState().currentTask.source).to.deep.equal({
+      type: 'automation',
+      automationId: 7
+    });
+    expect(harness.state.getState().queue).to.deep.equal([]);
+  });
+
+  it('stops the current task and clears every queued task', function () {
+    const harness = createHarness();
+    harness.state.startScan('scan');
+    harness.state.startScan('update', {
+      type: 'automation',
+      automationId: 7
+    });
+    harness.state.startScan('tags', {
+      type: 'automation',
+      automationId: 8
+    });
+
+    expect(harness.state.killScan()).to.equal(true);
+    expect(harness.sentMessages).to.deep.equal([{ exit: 1 }]);
+    expect(harness.state.getState().queue).to.deep.equal([]);
+    expect(harness.state.getState().currentTask.status).to.equal('stopping');
+
+    harness.workers[0].emit('exit', 1);
+    expect(harness.workers).to.have.length(1);
+    expect(harness.state.getState().currentTask.status).to.equal('terminated');
+  });
+});

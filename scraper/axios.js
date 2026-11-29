@@ -69,9 +69,8 @@ const retryGet = async (url, config) => {
       await backoff;
       console.log(`${url} 第 ${config.retry.retryCount} 次重试请求`);
       return retryGet(url, config);
-    } else {
-      throw error;
     }
+    throw error;
   }
 };
 axios.retryGet = retryGet;

@@ -113,19 +113,10 @@ describe('work filters', function () {
     expect(await getIds({})).to.deep.equal([1, 2, 3, 4]);
   });
 
-  it('filters all-ages works', async function () {
+  it('applies nsfw and subtitle filters', async function () {
     expect(await getIds({ nsfw: false })).to.deep.equal([1, 2]);
-  });
-
-  it('filters R18 works', async function () {
     expect(await getIds({ nsfw: true })).to.deep.equal([3, 4]);
-  });
-
-  it('filters subtitled works', async function () {
     expect(await getIds({ subtitle: true })).to.deep.equal([2, 3]);
-  });
-
-  it('combines nsfw and subtitle filters', async function () {
     expect(await getIds({ nsfw: true, subtitle: true })).to.deep.equal([3]);
   });
 

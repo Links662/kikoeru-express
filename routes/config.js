@@ -1,5 +1,6 @@
 const _ = require('lodash'); 
 const express = require('express');
+const { body, validationResult } = require('express-validator');
 const router = express.Router();
 const {
   config,
@@ -24,42 +25,37 @@ const filterConfig = (_config, option = 'read') => {
   return configClone;
 }
 
-router.put('/admin', async (req, res, next) => {
-  if (!config.auth || req.user.group === 'administrator') {
-    try {
-      const incomingConfig = filterConfig(req.body.config, 'write');
-      await saveRuntimeSettings(_.pick(incomingConfig, runtimeKeys));
-      setBootstrapConfig(_.pick(incomingConfig, bootstrapKeys));
-      res.send({
-        message: '保存成功.',
-        config: filterConfig(config, 'read')
-      })
-    } catch(err) {
-      next(err);
-    }
-  } else {
-    res.status(403).send({ error: '只有 administrator 账号能修改配置文件.' });
+router.put('/admin', [
+  body('config').isObject().withMessage('config must be an object')
+], async (req, res) => {
+  if (config.auth && (!req.user || req.user.group !== 'administrator')) {
+    return res.status(403).send({ error: '只有 administrator 账号能修改配置文件.' });
   }
+
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(422).json({ errors: errors.array() });
+  }
+
+  const incomingConfig = filterConfig(req.body.config, 'write');
+  await saveRuntimeSettings(_.pick(incomingConfig, runtimeKeys));
+  setBootstrapConfig(_.pick(incomingConfig, bootstrapKeys));
+  res.send({
+    message: '保存成功.',
+    config: filterConfig(config, 'read')
+  });
 });
 
-router.get('/admin', (req, res, next) => {
-  if (!config.auth || req.user.group === 'administrator') {
-    try {
-      res.send({ config: filterConfig(config, 'read') });
-    } catch(err) {
-      next(err);
-    }
-  } else {
-    res.status(403).send({ error: '只有 administrator 账号能读取管理配置文件.' });
+router.get('/admin', (req, res) => {
+  if (config.auth && (!req.user || req.user.group !== 'administrator')) {
+    return res.status(403).send({ error: '只有 administrator 账号能读取管理配置文件.' });
   }
+
+  res.send({ config: filterConfig(config, 'read') });
 });
 
-router.get('/shared', (req, res, next) => {
-  try {
-    res.send({ sharedConfig: sharedConfigHandle.export() });
-  } catch(err) {
-    next(err);
-  }
+router.get('/shared', (req, res) => {
+  res.send({ sharedConfig: sharedConfigHandle.export() });
 });
 
 module.exports = router;

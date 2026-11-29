@@ -1,31 +1,33 @@
-const LOG_DEPTH = Object.freeze({
-  phase: 0,
+const LOG_TYPES = Object.freeze({
+  section: 'section',
+  entry: 'entry',
+  summary: 'summary'
+});
+
+const LOG_INDENT = Object.freeze({
+  section: 0,
   summary: 0,
-  progress: 1,
-  item: 2,
-  detail: 3
+  entry: 1
 });
 
 const LOG_LEVELS = new Set(['info', 'success', 'warn', 'error']);
 const CONSOLE_MARKERS = Object.freeze({
-  phase: '▸',
-  summary: '◆',
-  progress: '•',
-  item: '•',
-  detail: '·'
+  section: '▶',
+  summary: '●',
+  entry: '–'
 });
 
 let logSequence = 0;
 
 const createLog = (message, {
   level = 'info',
-  type = 'progress',
+  type = LOG_TYPES.entry,
   workId = null
 } = {}) => {
   const normalizedLevel = LOG_LEVELS.has(level) ? level : 'info';
-  const normalizedType = Object.prototype.hasOwnProperty.call(LOG_DEPTH, type)
+  const normalizedType = Object.prototype.hasOwnProperty.call(LOG_TYPES, type)
     ? type
-    : 'progress';
+    : LOG_TYPES.entry;
   const parsedWorkId = workId == null ? null : Number(workId);
   const normalizedWorkId = Number.isFinite(parsedWorkId) ? parsedWorkId : null;
 
@@ -34,7 +36,6 @@ const createLog = (message, {
     timestamp: Date.now(),
     level: normalizedLevel,
     type: normalizedType,
-    depth: LOG_DEPTH[normalizedType],
     ...(normalizedWorkId == null ? {} : { workId: normalizedWorkId }),
     message: String(message).trimEnd()
   };
@@ -46,12 +47,13 @@ const formatConsoleLog = (log) => {
     warn: '!',
     error: '✕'
   }[log.level];
-  const marker = levelMarker || CONSOLE_MARKERS[log.type] || CONSOLE_MARKERS.progress;
-  return `${'  '.repeat(log.depth)}${marker} ${log.message}`;
+  const marker = levelMarker || CONSOLE_MARKERS[log.type] || CONSOLE_MARKERS.entry;
+  return `${'  '.repeat(LOG_INDENT[log.type] || 0)}${marker} ${log.message}`;
 };
 
 module.exports = {
-  LOG_DEPTH,
+  LOG_INDENT,
+  LOG_TYPES,
   createLog,
   formatConsoleLog
 };

@@ -39,13 +39,13 @@ describe('scan automation persistence', function () {
 
   it('creates, updates, triggers and deletes an automation', async function () {
     const created = await createScanAutomation({
-      type: 'subtitles',
+      type: 'tags',
       cronExpression: '0 3 * * *',
       enabled: true
     }, database);
 
     expect(created).to.include({
-      type: 'subtitles',
+      type: 'tags',
       cronExpression: '0 3 * * *',
       enabled: true
     });
@@ -56,11 +56,11 @@ describe('scan automation persistence', function () {
     expect(updated.cronExpression).to.equal('30 4 * * 0');
 
     await updateScanAutomationTrigger(created.id, {
-      status: 'skipped_busy',
+      status: 'queued',
       triggeredAt: '2026-11-29T20:30:00.000Z'
     }, database);
     const rows = await getScanAutomations(database);
-    expect(rows[0].lastTriggerStatus).to.equal('skipped_busy');
+    expect(rows[0].lastTriggerStatus).to.equal('queued');
     expect(rows[0].lastTriggeredAt).to.equal('2026-11-29T20:30:00.000Z');
 
     expect(await deleteScanAutomation(created.id, database)).to.equal(true);
@@ -69,7 +69,7 @@ describe('scan automation persistence', function () {
 
   it('rejects duplicate operation and cron combinations', async function () {
     const automation = {
-      type: 'covers',
+      type: 'update',
       cronExpression: '0 2 * * *',
       enabled: true
     };

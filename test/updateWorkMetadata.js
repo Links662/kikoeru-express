@@ -3,7 +3,10 @@ const chai = require('chai');
 const expect = chai.expect;
 const knexFactory = require('knex');
 
-const { applyWorkMetadataUpdate } = require('../database/db');
+const {
+  applyWorkMetadataUpdate,
+  deferWorkRefresh
+} = require('../database/db');
 
 describe('work metadata updates', function () {
   let knex;
@@ -111,7 +114,7 @@ describe('work metadata updates', function () {
         { id: 4, name: 'New tag' }
       ],
       vas: [{ name: 'New VA' }]
-    }), { refreshAll: true, updateTime: '2026-11-28 08:30:00' });
+    }), { updateTime: '2026-11-28 08:30:00' });
 
     const work = await knex('t_work').where('id', 100).first();
     expect(work).to.include({
@@ -153,7 +156,7 @@ describe('work metadata updates', function () {
   it('reuses the existing voice actor ID by exact name', async function () {
     await applyWorkMetadataUpdate(knex, metadata({
       vas: [{ name: 'Old VA' }]
-    }), { refreshAll: true });
+    }));
 
     const vaIds = await knex('r_va_work').where('work_id', 100).pluck('va_id');
     expect(vaIds).to.deep.equal([1]);
@@ -163,7 +166,7 @@ describe('work metadata updates', function () {
   it('renames the existing circle when the circle id is unchanged', async function () {
     await applyWorkMetadataUpdate(knex, metadata({
       circle: { id: 1, name: 'Renamed circle' }
-    }), { refreshAll: true });
+    }));
 
     const work = await knex('t_work').where('id', 100).first();
     expect(work.circle_id).to.equal(1);
@@ -172,7 +175,6 @@ describe('work metadata updates', function () {
 
   it('writes the refresh time supplied by the caller', async function () {
     await applyWorkMetadataUpdate(knex, metadata(), {
-      refreshAll: true,
       updateTime: '2099-01-01 00:00:00'
     });
 
@@ -185,10 +187,31 @@ describe('work metadata updates', function () {
 
     await applyWorkMetadataUpdate(knex, metadata({
       tags: [{ id: 3, name: '不会覆盖' }]
-    }), { refreshAll: true });
+    }));
 
     expect((await knex('t_tag').where('id', 3).first()).name).to.equal('现有名称');
     expect(await knex('r_tag_work').where('work_id', 100).pluck('tag_id'))
       .to.deep.equal([3]);
+  });
+
+  it('defers refresh without modifying metadata', async function () {
+    await deferWorkRefresh(
+      100,
+      '2099-01-01 00:00:00',
+      knex
+    );
+
+    const work = await knex('t_work').where('id', 100).first();
+    expect(work).to.include({
+      title: 'Old title',
+      circle_id: 1,
+      nsfw: 0,
+      release: '2020-01-01',
+      update_time: '2099-01-01 00:00:00'
+    });
+    expect(await knex('r_tag_work').where('work_id', 100).pluck('tag_id'))
+      .to.deep.equal([1, 2]);
+    expect(await knex('r_va_work').where('work_id', 100).pluck('va_id'))
+      .to.deep.equal([1]);
   });
 });

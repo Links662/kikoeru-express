@@ -45,42 +45,35 @@ router.put('/',
   body('work_id').isInt(),
   body('rating').optional({nullable: true}).isInt(),
   body('progress').optional({nullable: true}).isIn(['marked', 'listening', 'listened', 'replay', 'postponed']),
-  body('starOnly').optional({nullable: true}).isBoolean(),
-  body('progressOnly').optional({nullable: true}).isBoolean(),
-  // eslint-disable-next-line no-unused-vars
-  (req, res, next) => {
+  query('starOnly').optional({nullable: true}).isIn(['true', 'false']),
+  query('progressOnly').optional({nullable: true}).isIn(['true', 'false']),
+  async (req, res) => {
     if(!isValidRequest(req, res)) return;
 
-    let username = config.auth ? req.user.name : 'admin';
-    let starOnly = true;
-    let progressOnly = false;
-    if (req.query.starOnly === 'false') {
-      starOnly = false;
-    }
-    if (req.query.progressOnly === 'true') {
-      progressOnly = true
-    }
-    
-    db.updateUserReview(username, req.body.work_id, req.body.rating, req.body.reviewText, req.body.progress, starOnly, progressOnly)
-        .then((record) => {
-          const message = progressOnly ? '更新进度成功' : '评价成功'
-          res.send({ message, record })
-        }).catch((err) =>{
-          res.status(500).send({ error: '评价失败，服务器错误' });
-          console.error(err);
-        })
+    const username = config.auth ? req.user.name : 'admin';
+    const starOnly = req.query.starOnly !== 'false';
+    const progressOnly = req.query.progressOnly === 'true';
+    const record = await db.updateUserReview(
+      username,
+      req.body.work_id,
+      req.body.rating,
+      req.body.reviewText,
+      req.body.progress,
+      starOnly,
+      progressOnly
+    );
+    const message = progressOnly ? '更新进度成功' : '评价成功';
+    res.send({ message, record });
 });
 
 router.delete('/',
   query('work_id').isInt(),
-  (req, res, next) => {
+  async (req, res) => {
     if(!isValidRequest(req, res)) return;
 
-    let username = config.auth ? req.user.name : 'admin';
-    db.deleteUserReview(username, req.query.work_id)
-      .then(() => {
-        res.send({message: '删除标记成功'});
-      }).catch((err) => next(err));
+    const username = config.auth ? req.user.name : 'admin';
+    await db.deleteUserReview(username, req.query.work_id);
+    res.send({message: '删除标记成功'});
 });
 
 module.exports = router;

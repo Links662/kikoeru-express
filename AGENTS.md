@@ -39,7 +39,9 @@ npm test
 | `database/schema.js` | 新数据库基线表结构和 `staticMetadata` 视图 |
 | `db-migrations/` | 现有数据库需要手动执行的 SQL 升级脚本 |
 | `filesystem/` | 文件列表、封面资源、扫描子进程 |
-| `state/scannerState.js` | 扫描子进程生命周期和进度的唯一状态源 |
+| `state/scanTask.js` | 扫描任务、来源、状态、启动结果的显式结构与工厂 |
+| `state/scanQueue.js` | 扫描队列唯一状态源、状态转换和公开读取视图 |
+| `state/scannerState.js` | 扫描子进程生命周期、队列副作用和状态发布 |
 | `state/scanScheduler.js` | 扫描自动化的持久化配置、Cron 定时触发和下次执行时间 |
 | `scraper/` | DLsite/HVDB 抓取和重试 |
 | `test/` | Mocha 测试 |
@@ -49,10 +51,10 @@ npm test
 1. `app.js` 加载 `config.js`，挂载 JSON/urlencoded 解析、可选 gzip、历史回退、API 和 `dist/`。
 2. 除 `GET /api/health` 和 `POST /api/auth/me` 外，启用认证时的 `/api` 请求都要求 HS256 JWT。
 3. JWT 通过后，`verifyUserState` 每次回库检查账户是否仍存在、是否被禁用，并用数据库中的用户名和用户组覆盖 token 内容。
-4. 管理员扫描页面通过 Socket.IO 发送 `PERFORM_SCAN`、`PERFORM_UPDATE`、`PERFORM_SUBTITLE_SCAN`、`PERFORM_COVER_REPAIR`、`KILL_SCAN_PROCESS`。
-5. `state/scannerState.js` 只允许一个子进程运行，保存进度快照，并向所有 Socket 客户端广播事件。
+4. 管理员扫描页面通过 Socket.IO 发送 `PERFORM_SCAN`、`PERFORM_UPDATE`、`PERFORM_TAG_SCAN`、`KILL_SCAN_PROCESS`；在线刷新会先刷新元数据，并对同一批按数量和过期时间选中的作品扫描字幕和维护封面。
+5. `state/scannerState.js` 只允许一个子进程运行，以队列头作为当前任务，并向所有 Socket 客户端广播派生的 `SCAN_STATE`。
 6. `GET /api/scanner/state` 仅作为 Socket 不可用时的管理员轮询兜底。
-7. `state/scanScheduler.js` 在正常服务启动后加载启用的自动化配置，到点后只能调用 `scannerState.startScan()`；扫描忙时跳过本次触发。
+7. `state/scanScheduler.js` 在正常服务启动后加载启用的自动化配置，到点后只能调用 `scannerState.startScan()`；扫描忙时按任务类型去重后排队。
 
 ## 数据库与迁移（强制）
 
@@ -79,12 +81,21 @@ npm test
 - 持久字段是 `t_work.subtitle`，API 字段是 `metadata.subtitle`，对前端输出布尔值。
 - “有字幕”的定义是作品目录中存在任意 `.lrc` 文件，扩展名判断不区分大小写。
 - `.srt`、`.ass` 可以作为文本文件播放，但不算字幕状态。
-- `filesystem/utils.js` 的 `hasLrc()` 是判定入口；`filesystem/scannerModules.js` 的 `performSubtitleScan()` 负责回写数据库。
+- `filesystem/utils.js` 的 `hasLrc()` 是判定入口；`filesystem/scanner/subtitleOperation.js` 负责检查单个作品并回写数据库，由 `librarySingleProc` 按流程计划调度。
 
 ## 扫描子系统
 
-- 所有扫描操作都必须通过扫描子系统启动；管理页面、API、自动化调度器等触发来源最终只能调用 `scannerState.startScan()`，不得绕过单进程互斥、进度快照和事件广播。
-- `SCANNER_ENTRY` 将 `scan`、`update`、`tags`、`subtitles`、`covers` 映射到对应 worker。
+- `state/scanTask.js` 定义任务结构，`state/scanQueue.js` 定义有序任务队列和公开读取视图；新增字段、来源、状态或队列转换时先扩展对应模型并更新契约测试。
+- 队列唯一状态源是 `queue.tasks`：头元素是当前或最近任务，后续元素只能是等待任务；公开状态只能通过 `getScanState()` 从队列派生。
+- 所有扫描操作都必须通过扫描子系统启动；管理页面、API、自动化调度器等触发来源最终只能调用 `scannerState.startScan()`，不得绕过队列状态、单进程互斥和事件广播。
+- `SCANNER_ENTRY` 只映射 `scan`、`update`、`tags`。`update` 对应的 `libraryRefresh` 负责调用 `getWorksDueForMetadataScan()` 选择目标作品，并用统一操作计划把这些作品交给 `librarySingleProc` 执行元数据、字幕和封面操作。
+- 所有扫描 worker 统一返回 `ScanTaskSummary.stages`，每个阶段为 `ScanStageResult`：`stage`、`succeeded`、`skipped`、`failed`、`pending`；worker 执行器按任务类型校验阶段顺序并发送 `SCAN_FINISHED`，任务状态只保存结构化 `summary`，不保存展示文案。
+- 在线刷新的目标作品集由 `metadataScanBatchSize` 和 `metadataScanStaleDays` 选择；即使单个作品元数据抓取失败、下架或受限暂停，其他阶段仍处理同一批作品。
+- 扫描阶段允许值、结果结构和任务类型对应关系统一由 `state/scanDefinitions.js` 与 `filesystem/scanner/contracts.js` 定义并在运行时校验；新增扫描类型、阶段或结果字段时必须同步更新 `test/scanner-contracts.js` 和 `test/operation-runner.js`。
+- 作品操作由 `WorkOperationPlan` 控制，`false` 表示该流程不启用此操作；本地扫描发现已有作品时直接跳过，不创建空操作计划。
+- 封面单作品操作由 `coverOperation` 根据模式选择 `maintain` 或 `fetch`，不得再通过 `libraryScan` 复用本地库扫描。
+- `libraryScan` 只负责本地库扫描编排；目录发现位于 `libraryDiscovery`，新作品导入与操作执行位于 `librarySingleProc`，路径重映射与失效数据清理位于 `libraryReconciliation`。
+- 封面维护必须沿用 `coverUpgradeIntervalDays` 与 `coverUpgradeTypes`，不要因为并入在线刷新改成每次强制重取原图。
 - worker 通过 `process.send()` 上报 `SCAN_TASKS`、`SCAN_FAILED_TASKS`、`SCAN_MAIN_LOGS`、`SCAN_RESULTS`、`SCAN_FINISHED` 等事件。
 - 所有扫描 worker 都必须由服务端通过 `scannerState.startScan()` fork；没有 IPC 时会主动退出。
 - 不要把扫描进程状态分散到路由、Socket 或组件中。新增扫描类型时修改 `SCANNER_ENTRY`，继续复用 `scannerState.startScan()`。
@@ -139,7 +150,7 @@ npm test
 
 - 修改后端逻辑后至少运行 `npm test`。
 - 涉及封面、字幕、迁移、筛选、URL 拼接或作品 ID 时，运行对应 `test/*.js`。
-- 扫描相关修改至少验证：单进程互斥、失败作品继续执行、进度事件、结束状态、终止进程和 Socket 断线后的快照查询。
+- 扫描相关修改至少验证：单进程互斥、失败作品继续执行、队头状态转换、排队与去重、终止清队，以及 Socket 断线后的队列状态查询。
 - 涉及媒体路径时同时检查 Windows 反斜杠和多级子目录。
 - 数据库变更必须验证迁移后的 `PRAGMA foreign_key_check`、视图字段和旧数据回填。
 

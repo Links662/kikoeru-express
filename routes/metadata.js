@@ -13,7 +13,6 @@ const { isValidRequest } = require('./utils/validate');
 // mapFieldParam 负责把 circles/tags/vas 归一化成 req.params.field，
 // 非法值用 next('route') 跳过（等价于旧写法里正则不匹配时交给后续路由处理）。
 const FIELD_PARAMS = { circles: 'circle', tags: 'tag', vas: 'va' };
-const FIELD_PARAM_VALUES = Object.keys(FIELD_PARAMS);
 
 const WORK_ORDER_FIELDS = [
   'insert_time',
@@ -230,46 +229,40 @@ router.get('/works',
     const filters = parseWorkFilters(req);
     const conditions = parseWorkConditions(req);
 
-    try {
-      const baseQuery = () => db.getWorksByConditions({ username, ...filters, ...conditions });
-      const totalCount = await countWorks(baseQuery());
-      let works;
+    const baseQuery = () => db.getWorksByConditions({ username, ...filters, ...conditions });
+    const totalCount = await countWorks(baseQuery());
+    let works;
 
-      if (order === 'random') {
-        // 随机排序 + 分页 hack（用 modulo 避免全表扫描）
-        works = await baseQuery()
-          .offset(offset)
-          .limit(getPageSize())
-          .orderBy(db.knex.raw('id % ?', shuffleSeed));
-      } else if (order === 'betterRandom') {
-        // 随心听专用，不支持分页
-        works = await baseQuery()
-          .limit(1)
-          .orderBy(db.knex.raw('random()'));
-      } else {
-        // 普通排序，带索引
-        works = await baseQuery()
-          .offset(offset)
-          .limit(getPageSize())
-          .orderBy(order, sort)
-          .orderBy([{ column: 'release', order: 'desc' }, { column: 'id', order: 'desc' }]);
-      }
-
-      works = normalize(works);
-
-      res.send({
-        works,
-        pagination: {
-          currentPage,
-          pageSize: getPageSize(),
-          totalCount
-        }
-      });
-
-    } catch (err) {
-      console.error(err);
-      res.status(500).send({ error: '服务器错误' });
+    if (order === 'random') {
+      // 随机排序 + 分页 hack（用 modulo 避免全表扫描）
+      works = await baseQuery()
+        .offset(offset)
+        .limit(getPageSize())
+        .orderBy(db.knex.raw('id % ?', shuffleSeed));
+    } else if (order === 'betterRandom') {
+      // 随心听专用，不支持分页
+      works = await baseQuery()
+        .limit(1)
+        .orderBy(db.knex.raw('random()'));
+    } else {
+      // 普通排序，带索引
+      works = await baseQuery()
+        .offset(offset)
+        .limit(getPageSize())
+        .orderBy(order, sort)
+        .orderBy([{ column: 'release', order: 'desc' }, { column: 'id', order: 'desc' }]);
     }
+
+    works = normalize(works);
+
+    res.send({
+      works,
+      pagination: {
+        currentPage,
+        pageSize: getPageSize(),
+        totalCount
+      }
+    });
   });
 
 router.get('/work-filter-labels',
@@ -277,21 +270,16 @@ router.get('/work-filter-labels',
   conditionListValidator('tagIds', true),
   conditionListValidator('vaIds', true),
   validateWorkConditionCount,
-  async (req, res, next) => {
+  async (req, res) => {
     if (!isValidRequest(req, res)) return;
 
-    try {
-      const labels = await db.getWorkConditionLabels(parseWorkConditions(req));
-      res.send(labels);
-    } catch (err) {
-      next(err);
-    }
+    const labels = await db.getWorkConditionLabels(parseWorkConditions(req));
+    res.send(labels);
   });
 
 
 router.get('/:fields/:id',
   mapFieldParam,
-  param('fields').isIn(FIELD_PARAM_VALUES),
   (req, res, next) => {
     if(!isValidRequest(req, res)) return;
 
@@ -313,7 +301,6 @@ router.get('/:fields/:id',
 
 router.put('/:fields/:id/favourite',
   mapFieldParam,
-  param('fields').isIn(FIELD_PARAM_VALUES),
   body('favourite').isBoolean(),
   (req, res, next) => {
     if(!isValidRequest(req, res)) return;
@@ -342,9 +329,8 @@ router.put('/:fields/:id/favourite',
 
 router.get('/:fields',
   mapFieldParam,
-  param('fields').isIn(FIELD_PARAM_VALUES),
   ...labelListValidators(),
-  async (req, res, next) => {
+  async (req, res) => {
     if(!isValidRequest(req, res)) return;
 
     const field = req.params.field;
@@ -355,38 +341,34 @@ router.get('/:fields',
     const sortBy = req.query.sortBy || 'favourite';
     const sort = req.query.sort || 'desc';
 
-    try {
-      const { items, totalCount, currentPage: actualPage } = await db.getLabelsPage({
-        field,
-        username,
-        keyword,
-        sortBy,
-        sort,
-        page: currentPage,
-        pageSize
-      });
-      const recentWorks = await db.getRecentWorkIds(
-        field,
-        10,
-        items.map(item => item.id)
-      );
-      items.forEach(item => {
-        item.favourite = Boolean(item.favourite);
-        item.count = Number(item.count) || 0;
-        // 列表页展示最近发售的 RJ 号
-        item.recentWorks = recentWorks.get(String(item.id)) || [];
-      });
-      res.send({
-        items,
-        pagination: {
-          currentPage: actualPage,
-          pageSize,
-          totalCount
-        }
-      });
-    } catch (err) {
-      next(err);
-    }
+    const { items, totalCount, currentPage: actualPage } = await db.getLabelsPage({
+      field,
+      username,
+      keyword,
+      sortBy,
+      sort,
+      page: currentPage,
+      pageSize
+    });
+    const recentWorks = await db.getRecentWorkIds(
+      field,
+      10,
+      items.map(item => item.id)
+    );
+    items.forEach(item => {
+      item.favourite = Boolean(item.favourite);
+      item.count = Number(item.count) || 0;
+      // 列表页展示最近发售的 RJ 号
+      item.recentWorks = recentWorks.get(String(item.id)) || [];
+    });
+    res.send({
+      items,
+      pagination: {
+        currentPage: actualPage,
+        pageSize,
+        totalCount
+      }
+    });
 });
 
 module.exports = router;

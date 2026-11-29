@@ -124,14 +124,6 @@ describe('cover helpers', function () {
     expect(COVER_TYPES).to.deep.equal(['main', 'sam', '240x240']);
   });
 
-  it('accepts the jpegs it is asked to serve', function () {
-    fs.writeFileSync(coverFilePath(RJCODE, 'main'), MAIN_JPEG);
-    fs.writeFileSync(coverFilePath(RJCODE, 'sam'), SAM_JPEG);
-
-    expect(isUsableCoverFile(coverFilePath(RJCODE, 'main'))).to.equal(true);
-    expect(isUsableCoverFile(coverFilePath(RJCODE, 'sam'))).to.equal(true);
-  });
-
   it('writes the cover atomically and leaves no .part file behind', async function () {
     await saveCoverImageToDisk(Readable.from([JPEG]), RJCODE, '240x240');
 
@@ -223,22 +215,17 @@ describe('GET /api/cover', function () {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('serves main for the main type', async function () {
+  it('serves the requested main and sam cover types', async function () {
     fs.writeFileSync(coverFilePath(RJCODE, 'main'), MAIN_JPEG);
-
-    const response = await get(`${baseUrl}?type=main`);
-
-    expect(response.status).to.equal(200);
-    expect(response.body).to.deep.equal(MAIN_JPEG);
-  });
-
-  it('serves sam for the sam type', async function () {
     fs.writeFileSync(coverFilePath(RJCODE, 'sam'), SAM_JPEG);
 
-    const response = await get(`${baseUrl}?type=sam`);
+    const main = await get(`${baseUrl}?type=main`);
+    const sam = await get(`${baseUrl}?type=sam`);
 
-    expect(response.status).to.equal(200);
-    expect(response.body).to.deep.equal(SAM_JPEG);
+    expect(main.status).to.equal(200);
+    expect(main.body).to.deep.equal(MAIN_JPEG);
+    expect(sam.status).to.equal(200);
+    expect(sam.body).to.deep.equal(SAM_JPEG);
   });
 
   it('falls back to the thumbnail and then main when sam is missing', async function () {

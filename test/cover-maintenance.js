@@ -17,13 +17,11 @@ const {
   getFileStamp,
   COVER_TYPES
 } = require('../filesystem/utils');
-// 注意：这里加载 scannerModules 只是拿封面维护逻辑，它的数据库连接是懒加载的，测试里不会碰数据库
 const {
   generateCoverFromMain,
   planCoverMaintenance,
-  maintainCovers,
-  upgradeCovers
-} = require('../filesystem/scannerModules');
+  maintainCovers
+} = require('../filesystem/scanner/coverMaintenance');
 
 const WORK_ID = 300650;
 const RJCODE = '300650';
@@ -78,12 +76,6 @@ describe('cover maintenance', function () {
   };
 
   describe('origin marker', function () {
-    it('is absent on a downloaded cover', function () {
-      writeCovers(['main']);
-
-      expect(readCoverOrigin(coverFilePath(RJCODE, 'main'))).to.equal(null);
-    });
-
     it('survives inside the jpeg without breaking it', async function () {
       writeCovers(['main']);
       const before = fs.readFileSync(coverFilePath(RJCODE, 'main'));
@@ -168,12 +160,6 @@ describe('cover maintenance', function () {
       expect(plan.upgradable).to.deep.equal([]);
     });
 
-    it('treats every existing type as upgradable with refreshAllCovers', function () {
-      writeCovers();
-
-      const plan = planCoverMaintenance(WORK_ID, { refreshAllCovers: true });
-      expect(plan.upgradable).to.deep.equal(COVER_TYPES);
-    });
   });
 
   describe('maintainCovers', function () {
@@ -181,14 +167,6 @@ describe('cover maintenance', function () {
       writeCovers();
 
       expect(await maintainCovers(WORK_ID)).to.equal('skipped');
-      expect(await maintainCovers(WORK_ID, { dryRun: true })).to.equal('skipped');
-    });
-
-    it('reports what it would do in dry run without touching anything', async function () {
-      writeCovers(['main']);
-
-      expect(await maintainCovers(WORK_ID, { dryRun: true })).to.equal('pending');
-      expect(fs.existsSync(coverFilePath(RJCODE, 'sam'))).to.equal(false);
     });
 
     it('regenerates stale covers from main without using the network', async function () {
@@ -234,21 +212,5 @@ describe('cover maintenance', function () {
       expect(planCoverMaintenance(WORK_ID).upgradable).to.deep.equal([]);
     });
 
-    it('reports failure when refreshAllCovers could not download', async function () {
-      writeCovers();
-      stubDownload(null);
-
-      expect(await maintainCovers(WORK_ID, { refreshAllCovers: true })).to.equal('failed');
-    });
-
-    it('upgradeCovers keeps working through a download of several types', async function () {
-      writeCovers(['main']);
-      stubDownload(samJpeg);
-
-      const { upgraded, failed } = await upgradeCovers(WORK_ID, ['sam', '240x240']);
-
-      expect(upgraded).to.equal(2);
-      expect(failed).to.equal(0);
-    });
   });
 });

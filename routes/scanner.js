@@ -5,10 +5,9 @@ const { config } = require('../config');
 const db = require('../database/db');
 const scannerState = require('../state/scannerState');
 const scanScheduler = require('../state/scanScheduler');
+const { SCAN_KINDS } = require('../state/scanDefinitions');
 const { isValidRequest } = require('./utils/validate');
 const { normalizeCronExpression, parseCron } = require('../utils/cron');
-
-const { SCAN_KINDS } = scannerState;
 
 const isAdministrator = req => (
   !config.auth || (req.user !== undefined && req.user.group === 'administrator')
@@ -53,10 +52,10 @@ const sendDbError = (res, next, err) => {
   return next(err);
 };
 
-// 扫描进度快照；socket 不可用（代理拦截 websocket、断线且重连失败等）时前端退化为轮询此接口
+// 扫描队列状态；socket 不可用（代理拦截 websocket、断线且重连失败等）时前端退化为轮询此接口
 router.get('/state', (req, res) => {
   if (!requireAdministrator(req, res)) return;
-  res.send(scannerState.getSnapshot());
+  res.send(scannerState.getState());
 });
 
 router.get('/automations', async (req, res, next) => {

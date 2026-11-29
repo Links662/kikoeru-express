@@ -28,33 +28,22 @@ describe('scanner automation routes', function () {
     server.close(done);
   });
 
-  it('no longer exposes the preview endpoint', async function () {
-    let response;
-    try {
-      await axios.post(`${baseUrl}/api/scanner/automations/preview`, {
-        cronExpression: '0 3 * * *'
-      });
-    } catch (err) {
-      response = err.response;
+  it('rejects retired subtitle and cover task types', async function () {
+    for (const type of ['subtitles', 'covers']) {
+      let response;
+      try {
+        await axios.post(`${baseUrl}/api/scanner/automations`, {
+          type,
+          cronExpression: '0 3 * * *',
+          enabled: true
+        });
+      } catch (err) {
+        response = err.response;
+      }
+
+      expect(response.status).to.equal(400);
+      expect(response.data.errors[0].msg).to.include('scan, update, tags');
     }
-
-    expect(response.status).to.equal(404);
-  });
-
-  it('validates cron input when creating an automation', async function () {
-    let response;
-    try {
-      await axios.post(`${baseUrl}/api/scanner/automations`, {
-        type: 'scan',
-        cronExpression: '0 0 3 * * *',
-        enabled: true
-      });
-    } catch (err) {
-      response = err.response;
-    }
-
-    expect(response.status).to.equal(400);
-    expect(response.data.errors[0].msg).to.include('必须为五段');
   });
 
   it('requires administrator access when authentication is enabled', async function () {

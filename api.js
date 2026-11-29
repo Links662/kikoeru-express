@@ -12,12 +12,11 @@ const expressJwt = expressJwtModule.expressjwt || expressJwtModule;
  * Get token from header or query string.
  */
 const getToken = (req) => {
-  if (req.headers.authorization && req.headers.authorization.split(' ')[0] === 'Bearer') {
-      return req.headers.authorization.split(' ')[1];
-  } else if (req.query && req.query.token) {
-    return req.query.token;
+  const authorization = req.headers.authorization;
+  if (authorization && authorization.startsWith('Bearer ')) {
+    return authorization.slice('Bearer '.length);
   }
-  return null;
+  return req.query.token || null;
 }
 
 /**
@@ -37,7 +36,9 @@ const isPublicRequest = (req) => {
  */
 const verifyUserState = async (req, res, next) => {
   const name = req.user && req.user.name;
-  if (!name) return next();
+  if (!name) {
+    return res.status(401).send({ error: '登录凭证缺少用户信息，请重新登录' });
+  }
 
   try {
     const user = await db.getUserState(name);

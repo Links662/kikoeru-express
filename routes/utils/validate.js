@@ -7,9 +7,8 @@ const isValidRequest = (req, res, sendMessage = true) => {
       res.status(400).json({ errors: errors.array() });
     }
     return false;
-  } else {
-    return true;
   }
+  return true;
 }
 
 module.exports = { isValidRequest };

@@ -1,15 +1,11 @@
 const cheerio = require('cheerio');
 
 const axios = require('./axios');
-const { hasLetter, nsfwFromAgeRating } = require('./utils');
+const { hasLetter } = require('./utils');
 const scrapeWorkMetadataFromHVDB = require('./hvdb');
 const { formatRJLabel } = require('../utils/workId');
 const { normalizeVoiceActorName } = require('../utils/voiceActorName');
 
-const STATIC_METADATA_SOURCES = {
-  PRODUCT: 'product',
-  HTML: 'html'
-};
 const TAG_CATALOG_LANGUAGES = ['ja-jp', 'zh-cn', 'zh-tw'];
 
 const dlsiteBlockedError = message => Object.assign(new Error(message), {
@@ -46,7 +42,7 @@ const isProductDelisted = item => (
 );
 
 const requestError = (error, url, label) => {
-  const status = error && error.response && error.response.status;
+  const status = getResponseStatus(error);
   const wrapped = new Error(status
     ? `${label} (${url}), received: ${status}.`
     : `${label} (${url}): ${error.message}`);
@@ -57,127 +53,9 @@ const requestError = (error, url, label) => {
   return wrapped;
 };
 
-/**
- * Scrapes static work metadata from public DLsite page HTML.
- * @param {number} id Work id.
- */
-const scrapeHtmlWorkMetadataFromDLsite = (id) => new Promise((resolve, reject) => {
-  const rjLabel = formatRJLabel(id);
-  const url = `https://www.dlsite.com/maniax/work/=/product_id/${rjLabel}.html`;
-
-  // 抓源缺少年龄字段时按 R18 处理，保证交给持久层的元数据字段完整。
-  const work = { id, nsfw: true, tags: [], vas: [] };
-  let AGE_RATINGS, VA, GENRE, RELEASE, SERIES, COOKIE_LOCALE;
-  COOKIE_LOCALE = 'locale=ja-jp';
-  AGE_RATINGS = '年齢指定';
-  GENRE = 'ジャンル';
-  VA = '声優';
-  RELEASE = '販売日';
-  SERIES = 'シリーズ名';
-
-  axios.retryGet(url, {
-    retry: {},
-    headers: { "cookie": COOKIE_LOCALE }
-  })
-    .then(response => response.data)
-    .then((data) => {
-      const $ = cheerio.load(data);
-
-      // 标题
-      work.title = $('meta[property="og:title"]').attr('content');
-      // fallback
-      if (work.title === undefined) {
-        work.title = $(`a[href="${url}"] span`).text();
-      }
-
-      // 'xxxxx [circle_name] | DLsite' => 'xxxxx'
-      const titlePattern = / \[.+\] \| DLsite$/;
-      work.title = work.title.replace(titlePattern, '');
-
-      // 社团
-      const circleElement = $('span[class="maker_name"]').children('a');
-      const circleUrl = circleElement.attr('href');
-      const circleName = circleElement.text();
-      work.circle = (circleUrl && circleName)
-        ? { id: parseInt(circleUrl.substr(-10, 5)), name: circleName }
-        : {};
-
-      const workOutline = $('#work_outline');
-      // NSFW
-      const R18 = workOutline.children('tbody').children('tr').children('th')
-        .filter(function () {
-          return $(this).text() === AGE_RATINGS;
-        }).parent().children('td').find('span:first').text();
-      work.nsfw = nsfwFromAgeRating(R18);
-
-      // 贩卖日 (YYYY-MM-DD)
-      const release = workOutline.children('tbody').children('tr').children('th')
-        .filter(function () {
-          return $(this).text() === RELEASE;
-        }).parent().children('td').text().replace(/[^0-9]/ig, '');
-      work.release = (release.length >= 8)
-        ? `${release.slice(0, 4)}-${release.slice(4, 6)}-${release.slice(6, 8)}`
-        : '';
-
-      // 系列
-      const seriesElement = workOutline.children('tbody').children('tr').children('th')
-        .filter(function () {
-          return $(this).text() === SERIES;
-        }).parent().children('td').children('a');
-      if (seriesElement.length) {
-        const seriesUrl = seriesElement.attr('href');
-        if (seriesUrl.match(/SRI(\d{10})/)) {
-          work.series = {
-            id: parseInt(seriesUrl.match(/SRI(\d{10})/)[1]),
-            name: seriesElement.text()
-          };
-        }
-      }
-
-      // 标签
-      workOutline.children('tbody').children('tr').children('th')
-        .filter(function () {
-          return $(this).text() === GENRE;
-        }).parent().children('td').children('div').children('a').each(function () {
-          const tagUrl = $(this).attr('href');
-          const tagName = $(this).text().trim();
-          if (tagUrl.match(/genre\/(\d{3})/)) {
-            work.tags.push({
-              id: parseInt(tagUrl.match(/genre\/(\d{3})/)[1]),
-              name: tagName
-            });
-          }
-        });
-
-      // 声优
-      workOutline.children('tbody').children('tr').children('th')
-        .filter(function () {
-          return $(this).text() === VA;
-        }).parent().children('td').children('a').each(function () {
-          const vaName = normalizeVoiceActorName($(this).text());
-          if (!vaName) return;
-          work.vas.push({
-            name: vaName
-          });
-        });
-
-      if (work.tags.length === 0 && work.vas.length === 0) {
-        reject(isDlsiteChallengeResponse(data)
-          ? dlsiteBlockedError('DLsite returned a challenge page.')
-          : new Error('Couldn\'t parse data from DLsite work page.'));
-      } else {
-        resolve(work);
-      }
-    })
-    .catch((error) => {
-      if (error.response) {
-        // 请求已发出，但服务器响应的状态码不在 2xx 范围内
-        reject(requestError(error, url, 'Couldn\'t request work page HTML'));
-      } else {
-        reject(error);
-      }
-    });
-});
+const rejectRequestError = (reject, url, label) => (error) => {
+  reject(error.response ? requestError(error, url, label) : error);
+};
 
 /**
  * 从 public product.json 抓取静态元数据。
@@ -358,14 +236,7 @@ const scrapeProductWorkMetadataFromDLsite = (id) => new Promise((resolve, reject
       return work;
     })
     .then(resolve)
-    .catch((error) => {
-      if (error.response) {
-        // 请求已发出，但服务器响应的状态码不在 2xx 范围内
-        reject(requestError(error, url, 'Couldn\'t request DLsite product API'));
-      } else {
-        reject(error);
-      }
-    });
+    .catch(rejectRequestError(reject, url, 'Couldn\'t request DLsite product API'));
 });
 
 /**
@@ -456,14 +327,7 @@ const scrapeDynamicWorkMetadataFromDLsite = id => new Promise((resolve, reject) 
       }
       resolve(work);
     })
-    .catch((error) => {
-      if (error.response) {
-        // 请求已发出，但服务器响应的状态码不在 2xx 范围内
-        reject(requestError(error, url, 'Couldn\'t request DLsite dynamic API'));
-      } else {
-        reject(error);
-      }
-    });
+    .catch(rejectRequestError(reject, url, 'Couldn\'t request DLsite dynamic API'));
 });
 
 /**
@@ -473,7 +337,7 @@ const scrapeDynamicWorkMetadataFromDLsite = id => new Promise((resolve, reject) 
  * @param {Object} work Parsed DLsite metadata.
  */
 const fillMissingVasFromHVDB = async (id, work) => {
-  if (work.vas && work.vas.length) return work;
+  if (work.vas.length) return work;
 
   const rjLabel = formatRJLabel(id);
   try {
@@ -498,25 +362,11 @@ const fillMissingVasFromHVDB = async (id, work) => {
 /**
  * Scrapes work metadata from DLsite.
  * @param {number} id Work id.
- * @param {Object} options { source: 'product' | 'html' }，默认使用 product.json
  */
-const scrapeWorkMetadataFromDLsite = (id, options = {}) => {
+const scrapeWorkMetadataFromDLsite = (id) => {
   const rjLabel = formatRJLabel(id);
-  const source = options.source || STATIC_METADATA_SOURCES.PRODUCT;
-  let scrapeStaticMetadata;
 
-  switch (source) {
-    case STATIC_METADATA_SOURCES.PRODUCT:
-      scrapeStaticMetadata = scrapeProductWorkMetadataFromDLsite;
-      break;
-    case STATIC_METADATA_SOURCES.HTML:
-      scrapeStaticMetadata = scrapeHtmlWorkMetadataFromDLsite;
-      break;
-    default:
-      return Promise.reject(new Error(`Unknown DLsite metadata source: ${source}.`));
-  }
-
-  return scrapeStaticMetadata(id)
+  return scrapeProductWorkMetadataFromDLsite(id)
     .then(staticMetadata => scrapeDynamicWorkMetadataFromDLsite(id)
       .catch((error) => {
         if (isDlsiteBlockedError(error)) throw error;
@@ -531,10 +381,8 @@ const scrapeWorkMetadataFromDLsite = (id, options = {}) => {
 
 module.exports = {
   scrapeWorkMetadataFromDLsite,
-  scrapeHtmlWorkMetadataFromDLsite,
   scrapeProductWorkMetadataFromDLsite,
   scrapeTagListFromDLsite,
   scrapeTagCatalogFromDLsite,
-  isDlsiteBlockedError,
-  isDlsiteChallengeResponse
+  isDlsiteBlockedError
 };
