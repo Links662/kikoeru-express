@@ -97,7 +97,7 @@ describe('scanner state', function () {
     expect(harness.state.getState().queue).to.deep.equal([]);
   });
 
-  it('stops the current task and clears every queued task', function () {
+  it('stops only the current task and continues with queued tasks', function () {
     const harness = createHarness();
     harness.state.startScan('scan');
     harness.state.startScan('update', {
@@ -111,11 +111,61 @@ describe('scanner state', function () {
 
     expect(harness.state.killScan()).to.equal(true);
     expect(harness.sentMessages).to.deep.equal([{ exit: 1 }]);
-    expect(harness.state.getState().queue).to.deep.equal([]);
+    expect(harness.state.getState().queue).to.have.length(2);
     expect(harness.state.getState().currentTask.status).to.equal('stopping');
 
     harness.workers[0].emit('exit', 1);
-    expect(harness.workers).to.have.length(1);
-    expect(harness.state.getState().currentTask.status).to.equal('terminated');
+    expect(harness.workers).to.have.length(2);
+    expect(harness.state.getState().currentTask).to.include({
+      status: 'running',
+      kind: 'update'
+    });
+    expect(harness.state.getState().queue).to.have.length(1);
+    expect(harness.state.getState().queue[0].kind).to.equal('tags');
+
+    harness.workers[1].emit('message', {
+      event: 'SCAN_FINISHED',
+      payload: {
+        summary: {
+          stages: [{
+            stage: 'metadata',
+            succeeded: 1,
+            skipped: 0,
+            failed: 0,
+            pending: 0
+          }]
+        }
+      }
+    });
+    harness.workers[1].emit('exit', 0);
+
+    expect(harness.workers).to.have.length(3);
+    expect(harness.state.getState().currentTask).to.include({
+      status: 'running',
+      kind: 'tags'
+    });
+    expect(harness.state.getState().queue).to.deep.equal([]);
+  });
+
+  it('continues with queued tasks when stopping the worker fails', function () {
+    const harness = createHarness();
+    harness.state.startScan('scan');
+    harness.state.startScan('tags', {
+      type: 'automation',
+      automationId: 7
+    });
+
+    harness.workers[0].send = () => {
+      throw new Error('send failed');
+    };
+    harness.workers[0].kill = () => {};
+
+    expect(harness.state.killScan()).to.equal(true);
+    expect(harness.workers).to.have.length(2);
+    expect(harness.state.getState().currentTask).to.include({
+      status: 'running',
+      kind: 'tags'
+    });
+    expect(harness.state.getState().queue).to.deep.equal([]);
   });
 });

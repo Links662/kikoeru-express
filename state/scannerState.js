@@ -102,34 +102,21 @@ const createScannerState = (options = {}) => {
         stopping = false;
         queue = terminateCurrentTask(queue, now());
         publishState();
-        return;
-      }
-
-      if (failed) {
-        markCurrentError();
       } else {
-        const current = getCurrentTask(queue);
-        if (
-          current &&
-          current.status === SCAN_TASK_STATUS.running
-        ) {
+        if (failed) {
           markCurrentError();
+        } else {
+          const current = getCurrentTask(queue);
+          if (
+            current &&
+            current.status === SCAN_TASK_STATUS.running
+          ) {
+            markCurrentError();
+          }
         }
       }
 
-      let promoted = promoteNextTask(queue, now());
-      while (promoted.task) {
-        queue = promoted.queue;
-        try {
-          launchWorker(promoted.task);
-          publishState();
-          return;
-        } catch (err) {
-          output.error(err);
-          markCurrentError();
-          promoted = promoteNextTask(queue, now());
-        }
-      }
+      promoteAndLaunchNextTask();
     };
 
     worker.on('exit', (code) => {
@@ -159,6 +146,22 @@ const createScannerState = (options = {}) => {
       );
       publishState();
     });
+  };
+
+  const promoteAndLaunchNextTask = () => {
+    let promoted = promoteNextTask(queue, now());
+      while (promoted.task) {
+        queue = promoted.queue;
+        try {
+          launchWorker(promoted.task);
+          publishState();
+          return;
+        } catch (err) {
+          output.error(err);
+          markCurrentError();
+          promoted = promoteNextTask(queue, now());
+        }
+      }
   };
 
   const startCurrentTask = (task) => {
@@ -227,6 +230,7 @@ const createScannerState = (options = {}) => {
       stopping = false;
       queue = terminateCurrentTask(queue, now());
       publishState();
+      promoteAndLaunchNextTask();
     }
     return true;
   };

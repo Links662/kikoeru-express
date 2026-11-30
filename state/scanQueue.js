@@ -153,7 +153,8 @@ const stopCurrentTask = (queue) => {
     {
       ...current,
       status: SCAN_TASK_STATUS.stopping
-    }
+    },
+    ...queue.tasks.slice(1)
   ]);
 };
 

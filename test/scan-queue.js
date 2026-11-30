@@ -125,7 +125,7 @@ describe('scan queue', function () {
     );
   });
 
-  it('stops the head, clears waiting tasks and records termination', function () {
+  it('stops only the head and keeps waiting tasks', function () {
     let queue = replaceCurrentTask(
       createScanQueueState(),
       createTask(1, 'scan')
@@ -134,13 +134,30 @@ describe('scan queue', function () {
     queue = appendWaitingTask(queue, createTask(3, 'tags'));
     queue = stopCurrentTask(queue);
 
-    expect(queue.tasks).to.have.length(1);
+    expect(queue.tasks).to.have.length(3);
     expect(queue.tasks[0].status).to.equal(SCAN_TASK_STATUS.stopping);
+    expect(queue.tasks[1].status).to.equal(SCAN_TASK_STATUS.queued);
+    expect(queue.tasks[2].status).to.equal(SCAN_TASK_STATUS.queued);
 
     queue = terminateCurrentTask(queue, '2026-11-29T12:20:00.000Z');
     expect(queue.tasks[0]).to.include({
       status: SCAN_TASK_STATUS.terminated,
       finishedAt: '2026-11-29T12:20:00.000Z'
+    });
+    expect(queue.tasks).to.have.length(3);
+
+    const promoted = promoteNextTask(
+      queue,
+      '2026-11-29T12:20:01.000Z'
+    );
+    expect(promoted.task).to.include({
+      id: 2,
+      status: SCAN_TASK_STATUS.running
+    });
+    expect(getScanState(promoted.queue).queue).to.have.length(1);
+    expect(getScanState(promoted.queue).queue[0]).to.include({
+      id: 3,
+      status: SCAN_TASK_STATUS.queued
     });
   });
 
