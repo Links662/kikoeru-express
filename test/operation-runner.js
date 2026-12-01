@@ -61,6 +61,8 @@ const createHarness = () => {
     loadSettings: async () => calls.push('load-settings'),
     assertWorker: () => calls.push('assert-worker'),
     finish: summary => calls.push(['finish', summary]),
+    main: message => calls.push(['main', message]),
+    close: async () => calls.push('close'),
     exit: code => {
       harness.exitCode = code;
     },
@@ -91,6 +93,7 @@ describe('scan operation runner', function () {
       'load-settings',
       'operation',
       ['finish', summary],
+      'close',
       'destroy'
     ]);
   });
@@ -108,6 +111,8 @@ describe('scan operation runner', function () {
     expect(harness.calls).to.deep.equal([
       'assert-worker',
       'load-settings',
+      ['main', '扫描失败: 扫描失败'],
+      'close',
       'destroy'
     ]);
   });
@@ -127,6 +132,8 @@ describe('scan operation runner', function () {
         throw new Error('worker 只能由扫描子系统启动');
       },
       finish: () => {},
+      main: () => {},
+      close: async () => {},
       exit: code => {
         harness.exitCode = code;
       },
@@ -156,6 +163,8 @@ describe('scan operation runner', function () {
     expect(harness.calls).to.deep.equal([
       'assert-worker',
       'load-settings',
+      ['main', '扫描失败: tags 扫描第 1 个阶段必须是 tags.'],
+      'close',
       'destroy'
     ]);
   });

@@ -5,6 +5,7 @@ const expect = chai.expect;
 const {
   createLog,
   formatConsoleLog,
+  formatTextLog,
   LOG_INDENT,
   LOG_TYPES
 } = require('../filesystem/scannerLog');
@@ -38,6 +39,9 @@ describe('scanner logs', function () {
     expect(log.id).to.be.a('number');
     expect(log.timestamp).to.be.a('number');
     expect(formatConsoleLog(log)).to.equal('  ! [RJ01731224] 存在多个文件夹.');
+    expect(formatTextLog(log)).to.match(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[WARN\] \[RJ01731224\] 存在多个文件夹\.$/
+    );
   });
 
   it('falls back to entry for unknown metadata', function () {

@@ -9,12 +9,13 @@ const createReporter = () => {
   return {
     calls,
     initState: () => calls.push('init-state'),
-    main: (message, options) => calls.push({ message, options })
+    main: (message, options) => calls.push({ message, options }),
+    close: () => calls.push('close')
   };
 };
 
 describe('scan worker messages', function () {
-  it('installs lifecycle handling only inside a scan worker', function () {
+  it('installs lifecycle handling only inside a scan worker', async function () {
     const idleProcess = new EventEmitter();
     idleProcess.env = {};
     const reporter = createReporter();
@@ -36,13 +37,15 @@ describe('scan worker messages', function () {
 
     workerProcess.emit('message', { emit: 'SCAN_INIT_STATE' });
     workerProcess.emit('message', { exit: 1 });
+    await new Promise(resolve => setImmediate(resolve));
 
     expect(reporter.calls).to.deep.equal([
       'init-state',
       {
         message: '终止扫描进程.',
         options: { level: 'error', type: 'summary' }
-      }
+      },
+      'close'
     ]);
     expect(exitCodes).to.deep.equal([1]);
   });

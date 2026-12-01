@@ -1,0 +1,88 @@
+// eslint-disable-next-line node/no-unpublished-require
+const chai = require('chai');
+const expect = chai.expect;
+const express = require('express');
+const axios = require('axios');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { config } = require('../config');
+const scannerRoutes = require('../routes/scanner');
+const { ensureScanLogDir } = require('../logging/scanLogFiles');
+
+describe('scanner log routes', function () {
+  let server;
+  let baseUrl;
+  let tempDir;
+  let originalAuth;
+  let originalLogDir;
+
+  before(function (done) {
+    originalAuth = config.auth;
+    originalLogDir = process.env.KIKOERU_LOG_DIR;
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kikoeru-log-routes-'));
+    process.env.KIKOERU_LOG_DIR = tempDir;
+    config.auth = false;
+
+    const scanDir = ensureScanLogDir();
+    fs.writeFileSync(
+      path.join(scanDir, '20261201-132509-scan-12.log'),
+      '2026-12-01 13:25:09 [INFO] 扫描开始\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(scanDir, '20261201-142509-update-13.log'),
+      '2026-12-01 14:25:09 [WARN] [RJ01731224] 存在多个文件夹.\n',
+      'utf8'
+    );
+
+    const app = express();
+    app.use('/api/scanner', scannerRoutes);
+    server = app.listen(0, '127.0.0.1', () => {
+      baseUrl = `http://127.0.0.1:${server.address().port}`;
+      done();
+    });
+  });
+
+  after(function (done) {
+    config.auth = originalAuth;
+    if (originalLogDir === undefined) {
+      delete process.env.KIKOERU_LOG_DIR;
+    } else {
+      process.env.KIKOERU_LOG_DIR = originalLogDir;
+    }
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    server.close(done);
+  });
+
+  it('lists scan logs newest first', async function () {
+    const response = await axios.get(`${baseUrl}/api/scanner/logs`);
+
+    expect(response.data.logs.map(log => log.filename)).to.deep.equal([
+      '20261201-142509-update-13.log',
+      '20261201-132509-scan-12.log'
+    ]);
+  });
+
+  it('returns one scan log as plain text without a download header', async function () {
+    const response = await axios.get(
+      `${baseUrl}/api/scanner/logs/20261201-132509-scan-12.log`,
+      { responseType: 'text' }
+    );
+
+    expect(response.headers['content-type']).to.include('text/plain');
+    expect(response.headers['content-disposition']).to.equal(undefined);
+    expect(response.data).to.include('[INFO] 扫描开始');
+  });
+
+  it('rejects paths that are not generated scan log names', async function () {
+    let response;
+    try {
+      await axios.get(`${baseUrl}/api/scanner/logs/not-a-log.txt`);
+    } catch (err) {
+      response = err.response;
+    }
+
+    expect(response.status).to.equal(400);
+  });
+});

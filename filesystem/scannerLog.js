@@ -51,9 +51,27 @@ const formatConsoleLog = (log) => {
   return `${'  '.repeat(LOG_INDENT[log.type] || 0)}${marker} ${log.message}`;
 };
 
+const formatLogTimestamp = timestamp => {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return '---- -- -- --:--:--';
+
+  const pad = value => String(value).padStart(2, '0');
+  return [
+    date.getFullYear(),
+    pad(date.getMonth() + 1),
+    pad(date.getDate())
+  ].join('-') +
+    ` ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+};
+
+const formatTextLog = log => (
+  `${formatLogTimestamp(log.timestamp)} [${log.level.toUpperCase()}] ${log.message}`
+);
+
 module.exports = {
   LOG_INDENT,
   LOG_TYPES,
   createLog,
-  formatConsoleLog
+  formatConsoleLog,
+  formatTextLog
 };

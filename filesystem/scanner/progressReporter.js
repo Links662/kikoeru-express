@@ -1,5 +1,9 @@
 const { formatRJLabel } = require('../../utils/workId');
-const { createLog, formatConsoleLog } = require('../scannerLog');
+const {
+  createLog,
+  formatConsoleLog,
+  formatTextLog
+} = require('../scannerLog');
 
 const RESULT_LOG_META = Object.freeze({
   added: { level: 'success', message: '添加成功' },
@@ -48,7 +52,8 @@ const getScanSummaryLevel = summary => (
 
 const createProgressReporter = ({
   send = defaultSend,
-  output = console
+  output = console,
+  logWriter = null
 } = {}) => {
   const tasks = [];
   const failedTasks = [];
@@ -73,6 +78,7 @@ const createProgressReporter = ({
   const createAndWriteLog = (message, options = {}) => {
     const log = createLog(message, options);
     writeConsoleLog(output, log);
+    if (logWriter) logWriter.write(`${formatTextLog(log)}\n`);
     return log;
   };
 
@@ -210,6 +216,10 @@ const createProgressReporter = ({
     return log;
   };
 
+  const close = async () => {
+    if (logWriter) await logWriter.close();
+  };
+
   return {
     main,
     forWork,
@@ -217,7 +227,8 @@ const createProgressReporter = ({
     finishTask,
     recordResult,
     initState,
-    finish
+    finish,
+    close
   };
 };
 

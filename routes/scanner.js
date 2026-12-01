@@ -8,6 +8,10 @@ const scanScheduler = require('../state/scanScheduler');
 const { SCAN_KINDS } = require('../state/scanDefinitions');
 const { isValidRequest } = require('./utils/validate');
 const { normalizeCronExpression, parseCron } = require('../utils/cron');
+const {
+  listScanLogs,
+  readScanLog
+} = require('../logging/scanLogFiles');
 
 const isAdministrator = req => (
   !config.auth || (req.user !== undefined && req.user.group === 'administrator')
@@ -51,6 +55,28 @@ const sendDbError = (res, next, err) => {
   }
   return next(err);
 };
+
+router.get('/logs', async (req, res, next) => {
+  if (!requireAdministrator(req, res)) return;
+  try {
+    res.send({ logs: await listScanLogs() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/logs/:filename', async (req, res, next) => {
+  if (!requireAdministrator(req, res)) return;
+  try {
+    const content = await readScanLog(req.params.filename);
+    res.type('text/plain').send(content);
+  } catch (err) {
+    if (err.status === 400 || err.status === 404) {
+      return res.status(err.status).send({ error: err.message });
+    }
+    next(err);
+  }
+});
 
 // 扫描队列状态；socket 不可用（代理拦截 websocket、断线且重连失败等）时前端退化为轮询此接口
 router.get('/state', (req, res) => {

@@ -2,13 +2,16 @@ const defaultReporter = require('./reporter');
 
 const createWorkerMessageHandler = ({
   reporter = defaultReporter,
+  close = reporter.close || (() => Promise.resolve()),
   exit = process.exit
 } = {}) => message => {
   if (message && message.emit === 'SCAN_INIT_STATE') {
     reporter.initState();
   } else if (message && message.exit) {
     reporter.main('终止扫描进程.', { level: 'error', type: 'summary' });
-    exit(Number(message.exit) || 1);
+    Promise.resolve(close())
+      .catch(() => {})
+      .finally(() => exit(Number(message.exit) || 1));
   }
 };
 

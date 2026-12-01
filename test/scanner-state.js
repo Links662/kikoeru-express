@@ -7,20 +7,23 @@ const { createScannerState } = scannerState;
 
 const createHarness = () => {
   const workers = [];
+  const forkEnvironments = [];
   const sentMessages = [];
   const events = [];
   const state = createScannerState({
-    fork: () => {
+    fork: (modulePath, args, options) => {
+      forkEnvironments.push(options.env);
       const worker = new EventEmitter();
       worker.send = message => sentMessages.push(message);
       workers.push(worker);
       return worker;
     },
+    createLogFilePath: task => `/logs/${task.kind}-${task.id}.log`,
     now: () => '2026-11-29T12:00:00.000Z',
     console: { error: () => {} }
   });
   state.onEvent((event, payload) => events.push({ event, payload }));
-  return { state, workers, sentMessages, events };
+  return { state, workers, forkEnvironments, sentMessages, events };
 };
 
 describe('scanner state', function () {
@@ -34,6 +37,10 @@ describe('scanner state', function () {
     const harness = createHarness();
 
     expect(harness.state.startScan('scan')).to.equal('started');
+    expect(harness.forkEnvironments[0]).to.include({
+      KIKOERU_SCAN_WORKER: '1',
+      KIKOERU_SCAN_LOG_FILE: '/logs/scan-1.log'
+    });
     expect(harness.state.startScan('update', {
       type: 'automation',
       automationId: 7

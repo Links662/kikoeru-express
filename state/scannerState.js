@@ -1,4 +1,9 @@
 const child_process = require('child_process');
+const path = require('path');
+const {
+  createScanLogFilename,
+  ensureScanLogDir
+} = require('../logging/scanLogFiles');
 const { SCANNER_ENTRY } = require('./scanDefinitions');
 const {
   SCAN_TASK_SOURCE,
@@ -31,6 +36,14 @@ const createScannerState = (options = {}) => {
   const fork = options.fork || child_process.fork;
   const now = options.now || (() => new Date().toISOString());
   const output = options.console || console;
+  const createLogFilePath = options.createLogFilePath || (task => {
+    const logDir = ensureScanLogDir();
+    return path.join(logDir, createScanLogFilename({
+      startedAt: task.startedAt,
+      kind: task.kind,
+      taskId: task.id
+    }));
+  });
 
   let scanner = null;
   let stopping = false;
@@ -82,11 +95,19 @@ const createScannerState = (options = {}) => {
   };
 
   const launchWorker = (task) => {
+    let logFilePath = null;
+    try {
+      logFilePath = createLogFilePath(task);
+    } catch (err) {
+      output.error(err);
+    }
+
     const worker = fork(SCANNER_ENTRY[task.kind], [], {
       silent: false,
       env: {
         ...process.env,
-        KIKOERU_SCAN_WORKER: '1'
+        KIKOERU_SCAN_WORKER: '1',
+        ...(logFilePath ? { KIKOERU_SCAN_LOG_FILE: logFilePath } : {})
       }
     });
     scanner = worker;

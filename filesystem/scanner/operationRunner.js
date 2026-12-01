@@ -12,6 +12,8 @@ const createScanWorkerRunner = ({
   loadSettings = loadRuntimeSettings,
   assertWorker = assertScanSubsystemProcess,
   finish = reporter.finish,
+  main = reporter.main,
+  close = reporter.close,
   exit = process.exit,
   output = console
 } = {}) => async (kind, operation) => {
@@ -26,8 +28,18 @@ const createScanWorkerRunner = ({
     finish(assertScanTaskSummary(kind, summary));
   } catch (err) {
     output.error(err);
+    main(`扫描失败: ${err.message || err}`, {
+      level: 'error',
+      type: 'summary'
+    });
     exitCode = 1;
   } finally {
+    try {
+      await close();
+    } catch (err) {
+      output.error(err);
+      exitCode = 1;
+    }
     if (databaseMayBeOpen) {
       try {
         await database.knex.destroy();
