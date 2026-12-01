@@ -6,7 +6,6 @@ const { prepareCoverEnvironment } = require('./coverOperation');
 const { singleProc } = require('./librarySingleProc');
 const {
   WORK_OPERATION_PLANS,
-  classifyOperationOutcome,
   createScanStageResult,
   createScanTaskSummary
 } = require('./contracts');
@@ -28,10 +27,12 @@ const hasWork = async (workId) => {
   return Boolean(work);
 };
 
-const applyOutcomes = (counts, outcomes) => {
-  for (const status of Object.values(outcomes)) {
-    counts[classifyOperationOutcome(status)] += 1;
-  }
+// 本地扫描按作品计数；跳过不算失败，任意步骤失败则该作品只记一次失败。
+const getLocalScanWorkResult = outcomes => {
+  const results = Object.values(outcomes);
+  if (results.includes('failed')) return 'failed';
+  if (results.includes('blocked')) return 'pending';
+  return outcomes.metadata === 'added' ? 'succeeded' : 'failed';
 };
 
 const processSingleFolder = async (folder, counts, limiter) => {
@@ -43,7 +44,7 @@ const processSingleFolder = async (folder, counts, limiter) => {
       folder,
       WORK_OPERATION_PLANS.libraryNew
     );
-    applyOutcomes(counts, result.outcomes);
+    counts[getLocalScanWorkResult(result.outcomes)] += 1;
   } catch (err) {
     reporter.forWork(folder.id).error(`处理出错: ${err.message}`);
     counts.failed += 1;
@@ -65,8 +66,7 @@ const performScan = async () => {
     };
 
     const folderList = await collectAllFolders();
-    const { uniqueFolderList, duplicateNum } = handleDeduplication(folderList);
-    counts.skipped += duplicateNum;
+    const { uniqueFolderList } = handleDeduplication(folderList);
 
     reporter.main('同步路径与本地数据', { type: 'section' });
     if (config.skipCleanup) {
@@ -101,5 +101,6 @@ const performScan = async () => {
 };
 
 module.exports = {
+  getLocalScanWorkResult,
   performScan
 };

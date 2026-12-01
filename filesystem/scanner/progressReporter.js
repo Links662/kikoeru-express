@@ -37,11 +37,26 @@ const SUMMARY_STAGE_LABELS = Object.freeze({
   cover: '封面'
 });
 
+const SUMMARY_COUNT_LABELS = Object.freeze({
+  succeeded: '成功',
+  skipped: '跳过',
+  failed: '失败',
+  pending: '暂停'
+});
+
+const formatStageSummary = stage => {
+  const stageLabel = SUMMARY_STAGE_LABELS[stage.stage] || stage.stage;
+  const countLabels = stage.stage === 'scan'
+    ? { ...SUMMARY_COUNT_LABELS, succeeded: '新增' }
+    : SUMMARY_COUNT_LABELS;
+  const counts = Object.keys(SUMMARY_COUNT_LABELS)
+    .filter(key => stage[key] > 0)
+    .map(key => `${countLabels[key]} ${stage[key]}`);
+  return `${stageLabel}: ${counts.length ? counts.join('，') : '无变化'}`;
+};
+
 const formatScanSummary = summary => (
-  summary.stages.map(stage => {
-    const label = SUMMARY_STAGE_LABELS[stage.stage] || stage.stage;
-    return `${label}: 成功 ${stage.succeeded}，跳过 ${stage.skipped}，失败 ${stage.failed}，暂停 ${stage.pending}`;
-  }).join('；') + '.'
+  summary.stages.map(formatStageSummary).join('；') + '.'
 );
 
 const getScanSummaryLevel = summary => (

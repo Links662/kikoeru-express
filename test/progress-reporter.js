@@ -140,8 +140,27 @@ describe('scan progress reporter', function () {
     });
     expect(consoleLines[0].level).to.equal('log');
     expect(consoleLines[0].message).to.include(
-      '本地扫描: 成功 1，跳过 0，失败 0，暂停 0'
+      '本地扫描: 新增 1'
     );
+    expect(consoleLines[0].message).to.not.include('跳过 0');
+    expect(consoleLines[0].message).to.not.include('失败 0');
+    expect(consoleLines[0].message).to.not.include('暂停 0');
+  });
+
+  it('reports no changes without listing zero counters', function () {
+    const { consoleLines, reporter } = createHarness();
+    const summary = createScanTaskSummary([
+      createScanStageResult('scan', {
+        succeeded: 0,
+        skipped: 0,
+        failed: 0,
+        pending: 0
+      })
+    ]);
+
+    reporter.finish(summary);
+
+    expect(consoleLines[0].message).to.include('本地扫描: 无变化.');
   });
 
   it('emits the complete state requested by a new page', function () {
