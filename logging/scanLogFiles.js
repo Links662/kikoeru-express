@@ -1,21 +1,22 @@
 const fs = require('fs');
 const path = require('path');
+const { config } = require('../config');
 
 const SCAN_LOG_PATTERN = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(scan|update|tags)-(\d+)\.log$/;
 
 const pad = value => String(value).padStart(2, '0');
 
 const getLogRoot = () => (
-  process.env.KIKOERU_LOG_DIR
-    ? path.resolve(process.env.KIKOERU_LOG_DIR)
-    : path.join(__dirname, '..', 'logs')
+  path.resolve(config.logFolderDir)
 );
 
-const getScanLogDir = () => path.join(getLogRoot(), 'scans');
+const getScanLogDir = () => getLogRoot();
 
 const ensureScanLogDir = (logDir = getScanLogDir()) => {
-  fs.mkdirSync(logDir, { recursive: true });
-  return logDir;
+  const resolved = path.resolve(logDir);
+  fs.mkdirSync(resolved, { recursive: true });
+  fs.accessSync(resolved, fs.constants.W_OK);
+  return resolved;
 };
 
 const createScanLogFilename = ({

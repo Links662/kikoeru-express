@@ -3,7 +3,11 @@ const chai = require('chai');
 const expect = chai.expect;
 const knexFactory = require('knex');
 
-const { config, getRuntimeConfig, setRuntimeConfig } = require('../config');
+const {
+  config,
+  getRuntimeConfig,
+  setRuntimeConfig
+} = require('../config');
 const { loadRuntimeSettings, saveRuntimeSettings } = require('../settings');
 
 describe('SQLite runtime settings', function () {

@@ -24,8 +24,10 @@ const bootstrapDefaults = {
   dbBusyTimeout: 1000,
   coverFolderDir: path.join(__dirname, 'covers'),
   databaseFolderDir: path.join(__dirname, 'sqlite'),
+  logFolderDir: path.join(__dirname, 'logs'),
   coverUseDefaultPath: false,
   dbUseDefaultPath: true,
+  logUseDefaultPath: true,
   voiceWorkDefaultPath: path.join(__dirname, 'VoiceWork'),
   auth: process.env.NODE_ENV === 'production',
   jwtsecret: process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex'),
@@ -114,6 +116,9 @@ const applyBootstrapRules = () => {
   if (!path.isAbsolute(config.databaseFolderDir)) {
     config.databaseFolderDir = path.join(__dirname, config.databaseFolderDir);
   }
+  if (!path.isAbsolute(config.logFolderDir)) {
+    config.logFolderDir = path.join(__dirname, config.logFolderDir);
+  }
   if (!path.isAbsolute(config.voiceWorkDefaultPath)) {
     config.voiceWorkDefaultPath = path.join(__dirname, config.voiceWorkDefaultPath);
   }
@@ -122,6 +127,9 @@ const applyBootstrapRules = () => {
   }
   if (config.dbUseDefaultPath) {
     config.databaseFolderDir = path.join(__dirname, 'sqlite');
+  }
+  if (config.logUseDefaultPath) {
+    config.logFolderDir = path.join(__dirname, 'logs');
   }
   if (process.env.NODE_ENV === 'production' || config.production) {
     config.auth = true;

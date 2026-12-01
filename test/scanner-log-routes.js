@@ -15,13 +15,16 @@ describe('scanner log routes', function () {
   let baseUrl;
   let tempDir;
   let originalAuth;
-  let originalLogDir;
+  let originalLogFolderDir;
+  let originalLogUseDefaultPath;
 
   before(function (done) {
     originalAuth = config.auth;
-    originalLogDir = process.env.KIKOERU_LOG_DIR;
+    originalLogFolderDir = config.logFolderDir;
+    originalLogUseDefaultPath = config.logUseDefaultPath;
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kikoeru-log-routes-'));
-    process.env.KIKOERU_LOG_DIR = tempDir;
+    config.logFolderDir = tempDir;
+    config.logUseDefaultPath = false;
     config.auth = false;
 
     const scanDir = ensureScanLogDir();
@@ -46,11 +49,8 @@ describe('scanner log routes', function () {
 
   after(function (done) {
     config.auth = originalAuth;
-    if (originalLogDir === undefined) {
-      delete process.env.KIKOERU_LOG_DIR;
-    } else {
-      process.env.KIKOERU_LOG_DIR = originalLogDir;
-    }
+    config.logFolderDir = originalLogFolderDir;
+    config.logUseDefaultPath = originalLogUseDefaultPath;
     fs.rmSync(tempDir, { recursive: true, force: true });
     server.close(done);
   });

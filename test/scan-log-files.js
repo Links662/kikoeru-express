@@ -11,23 +11,24 @@ const {
   readScanLog
 } = require('../logging/scanLogFiles');
 const { createProgressReporter } = require('../filesystem/scanner/progressReporter');
+const { config } = require('../config');
 
 describe('scan log files', function () {
   let tempDir;
-  let originalLogDir;
+  let originalLogFolderDir;
+  let originalLogUseDefaultPath;
 
   beforeEach(function () {
+    originalLogFolderDir = config.logFolderDir;
+    originalLogUseDefaultPath = config.logUseDefaultPath;
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kikoeru-scan-logs-'));
-    originalLogDir = process.env.KIKOERU_LOG_DIR;
-    process.env.KIKOERU_LOG_DIR = tempDir;
+    config.logFolderDir = tempDir;
+    config.logUseDefaultPath = false;
   });
 
   afterEach(function () {
-    if (originalLogDir === undefined) {
-      delete process.env.KIKOERU_LOG_DIR;
-    } else {
-      process.env.KIKOERU_LOG_DIR = originalLogDir;
-    }
+    config.logFolderDir = originalLogFolderDir;
+    config.logUseDefaultPath = originalLogUseDefaultPath;
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -42,7 +43,7 @@ describe('scan log files', function () {
   });
 
   it('writes main logs and work logs to one text file', async function () {
-    const scanDir = path.join(tempDir, 'scans');
+    const scanDir = tempDir;
     const filename = '20261201-132509-scan-12.log';
     const filePath = path.join(scanDir, filename);
     const writer = createScanLogWriter(filePath);
