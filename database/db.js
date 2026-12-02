@@ -725,6 +725,85 @@ const upsertTagCatalog = async (tags, database = knex) => {
 };
 
 /**
+ * 返回完全缺少多语言翻译的标签，并为每个标签选择一个最近作品。
+ * @returns {Promise<Array<{tagId: number, workId: number|null}>>}
+ */
+const getMissingTagTranslationTargets = async (database = knex) => {
+  const rows = await database.raw(`
+    SELECT
+      tag.id AS tag_id,
+      (
+        SELECT relation.work_id
+        FROM r_tag_work relation
+        JOIN t_work work ON work.id = relation.work_id
+        WHERE relation.tag_id = tag.id
+        ORDER BY COALESCE(work.release, '') DESC, work.id DESC
+        LIMIT 1
+      ) AS work_id
+    FROM t_tag tag
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM t_tag_translation translation
+      WHERE translation.id = tag.id
+    )
+    ORDER BY tag.id
+  `);
+
+  return rows.map(row => ({
+    tagId: Number(row.tag_id),
+    workId: row.work_id === null ? null : Number(row.work_id)
+  }));
+};
+
+/**
+ * 插入缺失的多语言标签行，已有 (id, locale) 不会被覆盖。
+ * @param {Array<{id: number, locale: string, name: string}>} tags Translation rows.
+ * @returns {Promise<number>} Inserted row count.
+ */
+const saveMissingTagTranslations = async (tags, database = knex) => {
+  if (!Array.isArray(tags)) throw new Error('标签翻译格式无效');
+
+  const rowsByKey = new Map();
+  for (const tag of tags) {
+    const id = Number(tag && tag.id);
+    const name = typeof (tag && tag.name) === 'string' ? tag.name.trim() : '';
+    const locale = tag && tag.locale;
+    if (
+      !Number.isInteger(id) ||
+      id <= 0 ||
+      !TAG_LOCALES.includes(locale) ||
+      !name
+    ) {
+      continue;
+    }
+    rowsByKey.set(`${id}:${locale}`, { id, locale, name });
+  }
+  const rows = [...rowsByKey.values()];
+  if (rows.length === 0) return 0;
+
+  const ids = [...new Set(rows.map(row => row.id))];
+  const existing = new Set(
+    (await database('t_tag_translation')
+      .select('id', 'locale')
+      .whereIn('id', ids))
+      .map(row => `${row.id}:${row.locale}`)
+  );
+  const missingRows = rows.filter(row => !existing.has(`${row.id}:${row.locale}`));
+  if (missingRows.length === 0) return 0;
+
+  await database.transaction(async trx => {
+    for (const row of missingRows) {
+      await trx.raw(
+        'INSERT OR IGNORE INTO t_tag_translation(id, locale, name) VALUES (?, ?, ?)',
+        [row.id, row.locale, row.name]
+      );
+    }
+  });
+
+  return missingRows.length;
+};
+
+/**
  * 获取每个社团/标签/声优最近发售的若干作品 id（列表页展示 RJ 号用）
  * @param {String} field ['circle', 'tag', 'va'] 中的一个
  * @param {Number} limit 每个条目最多取多少条
@@ -1198,6 +1277,8 @@ module.exports = {
   applyWorkMetadataUpdate, updateWorkMetadata, deferWorkRefresh,
   getWorksDueForMetadataScan,
   upsertTagCatalog,
+  getMissingTagTranslationTargets,
+  saveMissingTagTranslations,
   syncTagNamesFromTranslations,
   updateWorkSubtitle,
   getLabels, getLabelsPage, getMetadata, getFavourites, setFavourite,

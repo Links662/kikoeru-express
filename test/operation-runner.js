@@ -10,9 +10,6 @@ const {
 } = require('../filesystem/scanner/contracts');
 
 const createSummary = kind => {
-  const stage = kind === 'update'
-    ? 'metadata'
-    : kind;
   const stages = kind === 'update'
     ? [
         createScanStageResult('metadata', {
@@ -34,7 +31,22 @@ const createSummary = kind => {
           pending: 0
         })
       ]
-    : [createScanStageResult(stage, {
+    : kind === 'tags'
+      ? [
+          createScanStageResult('tags', {
+            succeeded: 1,
+            skipped: 0,
+            failed: 0,
+            pending: 0
+          }),
+          createScanStageResult('tagTranslations', {
+            succeeded: 1,
+            skipped: 0,
+            failed: 0,
+            pending: 0
+          })
+        ]
+      : [createScanStageResult(kind, {
         succeeded: 1,
         skipped: 0,
         failed: 0,
@@ -163,7 +175,7 @@ describe('scan operation runner', function () {
     expect(harness.calls).to.deep.equal([
       'assert-worker',
       'load-settings',
-      ['main', '扫描失败: tags 扫描第 1 个阶段必须是 tags.'],
+      ['main', '扫描失败: tags 扫描必须返回 2 个阶段结果.'],
       'close',
       'destroy'
     ]);

@@ -33,7 +33,7 @@ describe('scan definitions', function () {
     expect(SCAN_TASK_STAGES).to.deep.equal({
       scan: ['scan'],
       update: ['metadata', 'subtitle', 'cover'],
-      tags: ['tags']
+      tags: ['tags', 'tagTranslations']
     });
   });
 });

@@ -17,7 +17,7 @@ const SCAN_DEFINITIONS = Object.freeze([
     kind: 'tags',
     actionEvent: 'PERFORM_TAG_SCAN',
     worker: 'tagScanWorker.js',
-    stages: Object.freeze(['tags'])
+    stages: Object.freeze(['tags', 'tagTranslations'])
   }
 ]);
 

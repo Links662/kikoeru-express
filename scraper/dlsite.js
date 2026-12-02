@@ -67,9 +67,12 @@ const rejectRequestError = (reject, url, label) => (error) => {
  * 从 public product.json 抓取静态元数据。
  * @param {number} id Work id.
  */
-const scrapeProductWorkMetadataFromDLsite = (id) => new Promise((resolve, reject) => {
+const scrapeProductWorkMetadataFromDLsite = (
+  id,
+  language = config.scrapeLanguage
+) => new Promise((resolve, reject) => {
   const rjLabel = formatRJLabel(id);
-  const locale = DLSITE_LOCALES[config.scrapeLanguage];
+  const locale = DLSITE_LOCALES[language];
   const url = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjLabel}&locale=${locale}`;
 
   axios.retryGet(url, { retry: {} })
@@ -246,6 +249,36 @@ const scrapeProductWorkMetadataFromDLsite = (id) => new Promise((resolve, reject
 });
 
 /**
+ * 从作品的三种语言响应中提取指定标签的本地化名称。
+ * @param {number} id Work id.
+ * @param {number[]} tagIds Missing tag ids.
+ * @returns {Promise<Array<{id: number, locale: string, name: string}>>}
+ */
+const scrapeTagTranslationsFromWorkFromDLsite = async (id, tagIds) => {
+  const missingIds = new Set(
+    (Array.isArray(tagIds) ? tagIds : [])
+      .map(Number)
+      .filter(Number.isInteger)
+  );
+  if (missingIds.size === 0) return [];
+
+  const translations = new Map();
+  for (const language of TAG_CATALOG_LANGUAGES) {
+    const work = await scrapeProductWorkMetadataFromDLsite(id, language);
+    for (const tag of work.tags) {
+      if (!missingIds.has(tag.id)) continue;
+      translations.set(`${tag.id}:${language}`, {
+        id: tag.id,
+        locale: language,
+        name: tag.name
+      });
+    }
+  }
+
+  return [...translations.values()];
+};
+
+/**
  * 抓取 DLsite 分类页中的全量标签目录。
  * 页面会按 locale 返回官方本地化名称，适合按标签 ID 合并后落库。
  * @param {String} locale DLsite locale，例如 zh-cn、zh-tw、ja-jp
@@ -388,6 +421,7 @@ const scrapeWorkMetadataFromDLsite = (id) => {
 module.exports = {
   scrapeWorkMetadataFromDLsite,
   scrapeProductWorkMetadataFromDLsite,
+  scrapeTagTranslationsFromWorkFromDLsite,
   scrapeTagListFromDLsite,
   scrapeTagCatalogFromDLsite,
   isDlsiteBlockedError

@@ -9,6 +9,7 @@ const scraperAxios = require('../scraper/axios');
 const {
   scrapeProductWorkMetadataFromDLsite,
   scrapeWorkMetadataFromDLsite,
+  scrapeTagTranslationsFromWorkFromDLsite,
   scrapeTagListFromDLsite,
   scrapeTagCatalogFromDLsite
 } = require('../scraper/dlsite');
@@ -203,6 +204,38 @@ describe('DLsite metadata scraping', function () {
 
     expect(calls).to.deep.equal([
       'https://www.dlsite.com/maniax/api/=/product.json?workno=RJ01171233&locale=zh_TW'
+    ]);
+  });
+
+  it('extracts missing tags from one work in all catalog languages', async function () {
+    const item = loadFixture('dlsite-product-rj01171233.json')[0];
+    const names = {
+      ja_JP: '日文名',
+      zh_CN: '简体名',
+      zh_TW: '繁體名'
+    };
+    const calls = [];
+    scraperAxios.retryGet = async (url) => {
+      const locale = new URL(url).searchParams.get('locale');
+      calls.push(locale);
+      return {
+        data: [{
+          ...item,
+          genres: [
+            { id: 497, name: names[locale] },
+            { id: 999, name: '不应采集' }
+          ]
+        }]
+      };
+    };
+
+    const tags = await scrapeTagTranslationsFromWorkFromDLsite(1171233, [497]);
+
+    expect(calls).to.deep.equal(['ja_JP', 'zh_CN', 'zh_TW']);
+    expect(tags).to.deep.equal([
+      { id: 497, locale: 'ja-jp', name: '日文名' },
+      { id: 497, locale: 'zh-cn', name: '简体名' },
+      { id: 497, locale: 'zh-tw', name: '繁體名' }
     ]);
   });
 

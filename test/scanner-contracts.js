@@ -119,5 +119,21 @@ describe('scanner contracts', function () {
       TypeError,
       '必须返回 1 个阶段结果'
     );
+
+    const tags = createScanTaskSummary([
+      createScanStageResult('tags', {
+        succeeded: 1,
+        skipped: 0,
+        failed: 0,
+        pending: 0
+      }),
+      createScanStageResult('tagTranslations', {
+        succeeded: 2,
+        skipped: 1,
+        failed: 0,
+        pending: 0
+      })
+    ]);
+    expect(assertScanTaskSummary('tags', tags)).to.deep.equal(tags);
   });
 });
