@@ -7,6 +7,12 @@ const { runSubtitleOperation } = require('./subtitleOperation');
 const { runCoverOperation } = require('./coverOperation');
 const reporter = require('./reporter');
 
+const OPERATION_LABELS = Object.freeze({
+  metadata: '元数据',
+  subtitle: '字幕',
+  cover: '封面'
+});
+
 const getTaskResult = (outcomes) => {
   if (outcomes.includes('failed')) return 'failed';
   if (outcomes.includes('blocked')) return 'blocked';
@@ -39,7 +45,7 @@ const createLibrarySingleProc = ({
       return result;
     } catch (err) {
       output.forWork(work.id).error(
-        `${name} 操作失败: ${err.message}`
+        `${OPERATION_LABELS[name] || name}操作失败: ${err.message}`
       );
       outcomes[name] = 'failed';
       return 'failed';

@@ -159,7 +159,7 @@ const createProgressReporter = ({
   const recordResult = (workId, result, count, detail = null) => {
     const meta = RESULT_LOG_META[result] || RESULT_LOG_META.failed;
     const message = detail || meta.message;
-    const log = createAndWriteLog(`[${formatRJLabel(workId)}] ${message}.`, {
+    const log = createAndWriteLog(`[${formatRJLabel(workId)}] ${message}`, {
       level: meta.level,
       type: 'entry',
       workId

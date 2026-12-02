@@ -117,6 +117,6 @@ const initializeAndListen = async () => {
 };
 
 initializeAndListen().catch(err => {
-  console.error('应用初始化失败:', err.message || err);
+  console.error('应用初始化失败:', err);
   process.exit(1);
 });

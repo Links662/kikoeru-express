@@ -3,6 +3,11 @@ const scannerState = require('./scannerState');
 const { formatDateTime, getDefaultTimezone, getNextRun } = require('../utils/cron');
 
 const MAX_TIMEOUT = 2147483647;
+const SCAN_KIND_LABELS = Object.freeze({
+  scan: '本地扫描',
+  update: '作品刷新',
+  tags: '标签同步'
+});
 const TERMINAL_TRIGGER_STATUSES = Object.freeze({
   finished: 'finished',
   error: 'failed',
@@ -16,6 +21,7 @@ const createScanScheduler = (options = {}) => {
   const now = options.now || (() => new Date());
   const setTimer = options.setTimeout || setTimeout;
   const clearTimer = options.clearTimeout || clearTimeout;
+  const output = options.output || console;
 
   const listeners = [];
   const entries = new Map();
@@ -30,6 +36,11 @@ const createScanScheduler = (options = {}) => {
 
   const publish = (event, payload) => {
     listeners.forEach(handler => handler(event, payload));
+  };
+
+  const formatAutomationLabel = automation => {
+    const kind = SCAN_KIND_LABELS[automation.type] || automation.type;
+    return `自动化 #${automation.id}（${kind}，${automation.cronExpression}）`;
   };
 
   const clearTimers = () => {
@@ -84,7 +95,7 @@ const createScanScheduler = (options = {}) => {
       }
 
       return fireAutomation(automation.id, token).catch((err) => {
-        console.error(`扫描自动化 ${automation.id} 执行失败:`, err);
+        output.error(`${formatAutomationLabel(automation)}执行失败:`, err);
       });
     }, Math.min(delay, MAX_TIMEOUT));
     timers.set(automation.id, timer);
@@ -103,13 +114,13 @@ const createScanScheduler = (options = {}) => {
       });
     } catch (err) {
       status = 'error';
-      console.error(`扫描自动化 ${id} 启动失败:`, err);
+      output.error(`${formatAutomationLabel(automation)}启动失败:`, err);
     }
 
     try {
       await db.updateScanAutomationTrigger(id, { status, triggeredAt });
     } catch (err) {
-      console.error(`扫描自动化 ${id} 触发状态写入失败:`, err);
+      output.error(`${formatAutomationLabel(automation)}触发状态写入失败:`, err);
     }
 
     publish('SCAN_AUTOMATION_UPDATED', {
@@ -154,8 +165,8 @@ const createScanScheduler = (options = {}) => {
         triggeredAt
       });
     } catch (err) {
-      console.error(
-        `扫描自动化 ${source.automationId} 完成状态写入失败:`,
+      output.error(
+        `自动化 #${source.automationId}（${SCAN_KIND_LABELS[task.kind] || task.kind}）完成状态写入失败:`,
         err
       );
     }
@@ -184,7 +195,7 @@ const createScanScheduler = (options = {}) => {
           nextRunAt: null,
           scheduleError: err.message
         });
-        console.error(`扫描自动化 ${automation.id} 定时配置无效:`, err);
+        output.error(`${formatAutomationLabel(automation)}定时配置无效:`, err);
       }
     }
 

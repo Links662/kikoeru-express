@@ -82,16 +82,16 @@ const scrapeWorkMetadataFromHVDB = id => new Promise((resolve, reject) => {
       parser.end();
 
       if (work.tags.length === 0 && work.vas.length === 0) {
-        reject(new Error('Couldn\'t parse data from HVDB work page.'));
+        reject(new Error(`无法从 HVDB 作品页解析标签和声优（${rjLabel}）`));
       } else {
         resolve(work);
       }
     })
     .catch((error) => {
       if (error.response) {
-        reject(new Error(`Couldn't request work page HTML (${url}), received: ${error.response.status}.`));
+        reject(new Error(`HVDB 作品页请求失败（HTTP ${error.response.status}，${rjLabel}）: ${url}`));
       } else {
-        reject(error);
+        reject(new Error(`HVDB 作品页请求失败（${error.code || error.message}，${rjLabel}）: ${url}`));
       }
     });
 });

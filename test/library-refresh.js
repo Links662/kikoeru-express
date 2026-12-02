@@ -13,8 +13,10 @@ const immediateLimiter = {
 };
 
 const createOutput = () => {
+  const results = [];
   return {
-    recordResult: () => {},
+    results,
+    recordResult: (...args) => results.push(args),
     forWork: () => ({ error: () => {} })
   };
 };
@@ -60,6 +62,13 @@ describe('library refresh orchestration', function () {
       call.plan === WORK_OPERATION_PLANS.libraryRefresh
     ))).to.equal(true);
     expect(calls[0].context).to.equal(calls[1].context);
+    expect(output.results.map(result => result[3])).to.deep.equal([
+      '元数据：更新成功',
+      '封面：修复成功',
+      '元数据：处理失败',
+      '字幕：更新成功',
+      '封面：处理失败'
+    ]);
     expect(result).to.deep.equal({
       stages: [{
         stage: 'metadata',

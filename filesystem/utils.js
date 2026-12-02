@@ -45,7 +45,9 @@ const getTrackList = (id, dir) => recursiveReaddir(dir)
 
     return sortedHashedFiles;
   })
-  .catch((err) => { throw new Error(`Failed to get tracklist from disk: ${err}`); });
+  .catch((err) => {
+    throw new Error(`无法读取作品音轨目录（${dir}）: ${err.message || err}`);
+  });
 
 const hasLrc = (tracks) => Array.isArray(tracks) && tracks.some((track) => {
   return track && typeof track.ext === 'string' && track.ext.toLowerCase() === '.lrc';

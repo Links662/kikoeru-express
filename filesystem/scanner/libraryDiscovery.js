@@ -45,7 +45,7 @@ const handleDeduplication = (folderList) => {
       type: 'entry'
     });
     Object.keys(duplicate).forEach((key) => {
-      reporter.forWork(key).warn('存在多个文件夹.', {
+      reporter.forWork(key).warn('存在多个音声文件夹', {
         level: 'warn',
         type: 'entry'
       });

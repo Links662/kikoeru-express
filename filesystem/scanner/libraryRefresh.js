@@ -11,6 +11,22 @@ const {
 } = require('./contracts');
 const reporter = require('./reporter');
 
+const STAGE_LABELS = Object.freeze({
+  metadata: '元数据',
+  subtitle: '字幕',
+  cover: '封面'
+});
+
+const STATUS_LABELS = Object.freeze({
+  added: '添加成功',
+  updated: '更新成功',
+  repaired: '修复成功',
+  upgraded: '升级成功',
+  delisted: '作品已下架，后续刷新已暂停',
+  blocked: 'DLsite 请求受限，已暂停',
+  failed: '处理失败'
+});
+
 const createStageCounts = () => ({
   succeeded: 0,
   skipped: 0,
@@ -54,7 +70,7 @@ const createLibraryRefresh = ({
         workId,
         status,
         counts[stage][category],
-        `${stage}: ${status}`
+        `${STAGE_LABELS[stage] || stage}：${STATUS_LABELS[status] || status}`
       );
     }
   };

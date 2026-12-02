@@ -24,23 +24,23 @@ describe('scanner logs', function () {
     });
   });
 
-  it('preserves the complete message and formats entry output', function () {
+  it('removes the trailing sentence period and formats entry output', function () {
     const log = createLog('[RJ01731224] 存在多个文件夹.', {
       level: 'warn',
       type: 'entry',
       workId: '1731224'
     });
 
-    expect(log.message).to.equal('[RJ01731224] 存在多个文件夹.');
+    expect(log.message).to.equal('[RJ01731224] 存在多个文件夹');
     expect(log.level).to.equal('warn');
     expect(log.type).to.equal('entry');
     expect(log).to.not.have.property('depth');
     expect(log.workId).to.equal(1731224);
     expect(log.id).to.be.a('number');
     expect(log.timestamp).to.be.a('number');
-    expect(formatConsoleLog(log)).to.equal('  ! [RJ01731224] 存在多个文件夹.');
+    expect(formatConsoleLog(log)).to.equal('  ! [RJ01731224] 存在多个文件夹');
     expect(formatTextLog(log)).to.match(
-      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[WARN\] \[RJ01731224\] 存在多个文件夹\.$/
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[WARN\] \[RJ01731224\] 存在多个文件夹$/
     );
   });
 
@@ -54,5 +54,6 @@ describe('scanner logs', function () {
     expect(log.type).to.equal('entry');
     expect(log).to.not.have.property('depth');
     expect(log).to.not.have.property('workId');
+    expect(log.message).to.equal('普通日志');
   });
 });

@@ -45,7 +45,7 @@ const createSubtitleOperation = ({
 
     await updateSubtitle(work.id, subtitle);
     workLog.console(
-      `中文字幕状态已更新为: ${subtitle ? '中文字幕' : '无中文字幕'}.`,
+      subtitle ? '已标记为有字幕' : '已标记为无字幕',
       { level: 'success', type: 'entry' }
     );
     return 'updated';

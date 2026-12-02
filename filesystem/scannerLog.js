@@ -19,6 +19,14 @@ const CONSOLE_MARKERS = Object.freeze({
 
 let logSequence = 0;
 
+const normalizeLogMessage = (message) => {
+  const text = String(message).trimEnd();
+  if (!text || text.endsWith('...') || /\.[A-Za-z0-9]{1,10}$/.test(text)) {
+    return text;
+  }
+  return text.replace(/[。.]+$/, '');
+};
+
 const createLog = (message, {
   level = 'info',
   type = LOG_TYPES.entry,
@@ -30,6 +38,7 @@ const createLog = (message, {
     : LOG_TYPES.entry;
   const parsedWorkId = workId == null ? null : Number(workId);
   const normalizedWorkId = Number.isFinite(parsedWorkId) ? parsedWorkId : null;
+  const normalizedMessage = String(message).trimEnd();
 
   return {
     id: ++logSequence,
@@ -37,7 +46,7 @@ const createLog = (message, {
     level: normalizedLevel,
     type: normalizedType,
     ...(normalizedWorkId == null ? {} : { workId: normalizedWorkId }),
-    message: String(message).trimEnd()
+    message: normalizeLogMessage(normalizedMessage)
   };
 };
 

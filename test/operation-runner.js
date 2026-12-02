@@ -79,7 +79,7 @@ const createHarness = () => {
       harness.exitCode = code;
     },
     output: {
-      error: error => errors.push(error)
+      error: (...args) => errors.push(args)
     }
   });
 
@@ -119,11 +119,13 @@ describe('scan operation runner', function () {
     });
 
     expect(code).to.equal(1);
-    expect(harness.errors).to.deep.equal([expectedError]);
+    expect(harness.errors).to.deep.equal([
+      ['[本地扫描] 执行异常:', expectedError]
+    ]);
     expect(harness.calls).to.deep.equal([
       'assert-worker',
       'load-settings',
-      ['main', '扫描失败: 扫描失败'],
+      ['main', '本地扫描失败: 扫描失败'],
       'close',
       'destroy'
     ]);
@@ -171,11 +173,11 @@ describe('scan operation runner', function () {
     );
 
     expect(code).to.equal(1);
-    expect(harness.errors[0]).to.be.instanceOf(TypeError);
+    expect(harness.errors[0][1]).to.be.instanceOf(TypeError);
     expect(harness.calls).to.deep.equal([
       'assert-worker',
       'load-settings',
-      ['main', '扫描失败: tags 扫描必须返回 2 个阶段结果.'],
+      ['main', '标签同步失败: tags 扫描必须返回 2 个阶段结果.'],
       'close',
       'destroy'
     ]);

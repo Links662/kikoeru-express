@@ -167,7 +167,7 @@ router.post('/reset', async (req, res) => {
       message: `用户 ${user.name} 的密码已重置，账号已启用。请重启服务（不带 ${RESET_MODE_ENV}），然后用新密码登录。`,
     });
   } catch (err) {
-    console.error(err);
+    console.error('管理员密码重置失败:', err);
     res.status(500).send({ error: '重置失败，请查看服务端日志.' });
   }
 });

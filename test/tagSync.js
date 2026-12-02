@@ -61,6 +61,13 @@ describe('tag synchronization', function () {
     expect(saved).to.deep.equal([
       { id: 10, locale: 'ja-jp', name: '补齐标签' }
     ]);
+    expect(output.logs.some(log => log.message.includes('[RJ000100]')))
+      .to.equal(true);
+    expect(output.logs.some(log => log.message.includes('没有关联作品'))
+      && output.logs.some(log => log.message.includes('12')))
+      .to.equal(true);
+    expect(output.logs.some(log => log.message.includes('补齐 1 个标签: 10')))
+      .to.equal(true);
     expect(summary.stages).to.deep.equal([
       { stage: 'tags', succeeded: 5, skipped: 0, failed: 0, pending: 0 },
       { stage: 'tagTranslations', succeeded: 1, skipped: 1, failed: 1, pending: 0 }
@@ -94,6 +101,8 @@ describe('tag synchronization', function () {
       pending: 2
     });
     expect(output.logs.some(log => log.options && log.options.level === 'warn'))
+      .to.equal(true);
+    expect(output.logs.some(log => log.message.includes('剩余 2 个标签')))
       .to.equal(true);
   });
 });

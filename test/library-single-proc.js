@@ -134,4 +134,31 @@ describe('library single work processor', function () {
     expect(first.outcomes.metadata).to.equal('blocked');
     expect(second.outcomes.metadata).to.equal('blocked');
   });
+
+  it('uses Chinese operation names in error logs', async function () {
+    const messages = [];
+    const process = createLibrarySingleProc({
+      metadataOperation: async () => {
+        throw new Error('模拟失败');
+      },
+      subtitleOperation: async () => 'skipped',
+      coverOperation: async () => 'skipped',
+      output: {
+        startTask: () => {},
+        finishTask: () => {},
+        forWork: () => ({
+          error: message => messages.push(message)
+        })
+      }
+    });
+
+    await process(
+      { id: 100001 },
+      WORK_OPERATION_PLANS.libraryRefresh
+    );
+
+    expect(messages).to.deep.equal([
+      '元数据操作失败: 模拟失败'
+    ]);
+  });
 });

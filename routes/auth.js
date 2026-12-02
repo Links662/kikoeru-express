@@ -52,7 +52,7 @@ router.post('/me', [
     const token = signToken(user);
     res.send({ token });
   } catch (err) {
-    console.error(err);
+    console.error('用户登录查询失败:', err);
     res.status(500).send({error: '服务器错误'});
   }
 });

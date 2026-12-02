@@ -91,7 +91,7 @@ describe('scan progress reporter', function () {
       level: 'success',
       type: 'entry',
       workId: 1731224,
-      message: '[RJ01731224] 更新成功.'
+      message: '[RJ01731224] 更新成功'
     });
   });
 
@@ -107,7 +107,7 @@ describe('scan progress reporter', function () {
 
     const resultEvent = events[events.length - 1];
     expect(resultEvent.payload.results[0].log.message)
-      .to.equal('[RJ01731224] 扫描中文字幕失败: 模拟错误.');
+      .to.equal('[RJ01731224] 扫描中文字幕失败: 模拟错误');
   });
 
   it('keeps console-only logs out of the web timeline', function () {
@@ -160,7 +160,7 @@ describe('scan progress reporter', function () {
 
     reporter.finish(summary);
 
-    expect(consoleLines[0].message).to.include('本地扫描: 无变化.');
+    expect(consoleLines[0].message).to.include('本地扫描: 无变化');
   });
 
   it('emits the complete state requested by a new page', function () {

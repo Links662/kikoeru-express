@@ -49,9 +49,11 @@ const isProductDelisted = item => (
 
 const requestError = (error, url, label) => {
   const status = getResponseStatus(error);
-  const wrapped = new Error(status
-    ? `${label} (${url}), received: ${status}.`
-    : `${label} (${url}): ${error.message}`);
+  const reason = status
+    ? `HTTP ${status}`
+    : (error && (error.code || error.message)) || '未知错误';
+  const wrapped = new Error(`${label}失败（${reason}）: ${url}`);
+  if (error && error.code) wrapped.code = error.code;
   if (isDlsiteBlockedError(error)) {
     wrapped.code = 'DLSITE_BLOCKED';
     wrapped.isDlsiteBlocked = true;
@@ -60,7 +62,7 @@ const requestError = (error, url, label) => {
 };
 
 const rejectRequestError = (reject, url, label) => (error) => {
-  reject(error.response ? requestError(error, url, label) : error);
+  reject(requestError(error, url, label));
 };
 
 /**
@@ -78,16 +80,16 @@ const scrapeProductWorkMetadataFromDLsite = (
   axios.retryGet(url, { retry: {} })
     .then((response) => {
       if (typeof response.data === 'string' && /^\s*</.test(response.data)) {
-        throw dlsiteBlockedError('DLsite product API returned HTML instead of JSON.');
+        throw dlsiteBlockedError('DLsite 商品 API 返回 HTML 而不是 JSON');
       }
       if (Array.isArray(response.data) && response.data.length === 0) {
         throw dlsiteProductUnavailableError(
-          `DLsite no longer offers product ${rjLabel}.`
+          `DLsite 不再提供作品 ${rjLabel}`
         );
       }
       const item = Array.isArray(response.data) ? response.data[0] : response.data;
       if (!item || typeof item !== 'object') {
-        throw new Error(`Couldn't parse data from DLsite product API for ${rjLabel}.`);
+        throw new Error(`无法解析 DLsite 商品 API 响应（${rjLabel}）`);
       }
 
       const rawTitle = item.work_name || item.work_name_masked ||
@@ -103,10 +105,10 @@ const scrapeProductWorkMetadataFromDLsite = (
         : '';
 
       if (!title) {
-        throw new Error(`Couldn't find a work title in DLsite product API response for ${rjLabel}.`);
+        throw new Error(`DLsite 商品 API 响应中缺少作品标题（${rjLabel}）`);
       }
       if (!circleId || !circleName) {
-        throw new Error(`Couldn't find a circle in DLsite product API response for ${rjLabel}.`);
+        throw new Error(`DLsite 商品 API 响应中缺少社团信息（${rjLabel}）`);
       }
 
       const ageCategory = typeof item.age_category_string === 'string'
@@ -245,7 +247,7 @@ const scrapeProductWorkMetadataFromDLsite = (
       return work;
     })
     .then(resolve)
-    .catch(rejectRequestError(reject, url, 'Couldn\'t request DLsite product API'));
+    .catch(rejectRequestError(reject, url, 'DLsite 商品 API 请求'));
 });
 
 /**
@@ -292,7 +294,7 @@ const scrapeTagListFromDLsite = async (locale) => {
   });
 
   if (typeof response.data !== 'string') {
-    throw new Error(`Couldn't parse DLsite tag catalog for ${locale}.`);
+    throw new Error(`无法解析 DLsite 标签分类页（locale=${locale}）`);
   }
 
   const $ = cheerio.load(response.data);
@@ -311,8 +313,8 @@ const scrapeTagListFromDLsite = async (locale) => {
 
   if (tags.size === 0) {
     throw isDlsiteChallengeResponse(response.data)
-      ? dlsiteBlockedError(`DLsite returned a challenge page for ${locale} tags.`)
-      : new Error(`Couldn't parse any DLsite tags for ${locale}.`);
+      ? dlsiteBlockedError(`DLsite 返回标签分类页验证页面（locale=${locale}）`)
+      : new Error(`未能从 DLsite 标签分类页解析出标签（locale=${locale}）`);
   }
   return tags;
 };
@@ -345,11 +347,11 @@ const scrapeDynamicWorkMetadataFromDLsite = id => new Promise((resolve, reject) 
   axios.retryGet(url, { retry: {} })
     .then((response) => {
       if (typeof response.data === 'string' && /^\s*</.test(response.data)) {
-        throw dlsiteBlockedError('DLsite dynamic API returned HTML instead of JSON.');
+        throw dlsiteBlockedError('DLsite 动态 API 返回 HTML 而不是 JSON');
       }
       const data = response.data && response.data[rjLabel];
       if (!data) {
-        throw new Error(`DLsite dynamic API returned no data for ${rjLabel}.`);
+        throw new Error(`DLsite 动态 API 未返回作品数据（${rjLabel}）`);
       }
       return data;
     })
@@ -366,7 +368,7 @@ const scrapeDynamicWorkMetadataFromDLsite = id => new Promise((resolve, reject) 
       }
       resolve(work);
     })
-    .catch(rejectRequestError(reject, url, 'Couldn\'t request DLsite dynamic API'));
+    .catch(rejectRequestError(reject, url, 'DLsite 动态 API 请求'));
 });
 
 /**

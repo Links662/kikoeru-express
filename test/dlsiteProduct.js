@@ -257,7 +257,10 @@ describe('DLsite metadata scraping', function () {
     }
 
     expect(error).to.be.an('error');
-    expect(error.message).to.equal('product API unavailable');
+    expect(error.message).to.equal(
+      'DLsite 商品 API 请求失败（product API unavailable）: ' +
+      'https://www.dlsite.com/maniax/api/=/product.json?workno=RJ01171233&locale=ja_JP'
+    );
     expect(calls.some(url => url.includes('/work/=/product_id/'))).to.equal(false);
   });
 

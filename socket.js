@@ -39,7 +39,7 @@ const initSocket = (server) => {
       try {
         state = await getUserState(payload.name);
       } catch (err) {
-        console.error(err);
+        console.error('Socket 认证查询用户状态失败:', err);
         return next(new Error('认证失败: 服务器错误'));
       }
 
@@ -120,7 +120,7 @@ const initSocket = (server) => {
     });
 
     socket.on('error', (err) => {
-      console.error(err);
+      console.error('Socket 连接错误:', err);
     });
   });
 }

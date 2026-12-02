@@ -175,6 +175,7 @@ const planCoverMaintenance = (id) => {
 };
 
 const upgradeCovers = async (id, types) => {
+  const workLog = reporter.forWork(id);
   let upgraded = 0;
 
   for (const type of types) {
@@ -185,6 +186,9 @@ const upgradeCovers = async (id, types) => {
       upgraded += 1;
     } else {
       if (origin) await markCoverUpgradeAttempt(id, type, origin);
+      workLog.warn(
+        `${type} 的 DLsite 原图获取失败，继续使用现有的本地生成版本`
+      );
     }
   }
 
@@ -192,40 +196,52 @@ const upgradeCovers = async (id, types) => {
 };
 
 const generateMissingThumbnails = async (id, types) => {
+  const generated = [];
   for (const type of types) {
     if (!DERIVED_COVER_SPECS[type]) continue;
     if (isUsableCoverFile(coverFilePath(id, type))) continue;
 
-    await generateCoverFromMain(id, type);
+    if (await generateCoverFromMain(id, type)) generated.push(type);
   }
+  return generated;
 };
 
 const fetchCover = async (id) => {
-  await getCoverImage(id, COVER_TYPES);
+  const workLog = reporter.forWork(id);
+  const results = await getCoverImage(id, COVER_TYPES);
 
   if (!isUsableCoverFile(coverFilePath(id, 'main'))) return 'failed';
 
-  await generateMissingThumbnails(id, COVER_TYPES);
+  const generated = await generateMissingThumbnails(id, COVER_TYPES);
+  for (const type of generated) {
+    if (!results.failed.includes(type)) continue;
+    workLog.warn(`${type} 下载失败，已由 main 本地生成`);
+  }
 
   return 'added';
 };
 
 const repairCover = async (id, missingTypes) => {
   const workLog = reporter.forWork(id);
+  let downloadResults = { succeeded: [], failed: [] };
 
   if (missingTypes.includes('main')) {
     workLog.progress(
       `封面图片缺失或损坏，重新下载: ${missingTypes.join(', ')}`
     );
-    await getCoverImage(id, missingTypes);
+    downloadResults = await getCoverImage(id, missingTypes);
 
     if (!isUsableCoverFile(coverFilePath(id, 'main'))) return 'failed';
   } else if (missingTypes.includes('sam')) {
     workLog.progress('sam 缩略图缺失，从 DLsite 重新获取...');
-    await getCoverImage(id, ['sam']);
+    downloadResults = await getCoverImage(id, ['sam']);
   }
 
-  await generateMissingThumbnails(id, missingTypes);
+  const generated = await generateMissingThumbnails(id, missingTypes);
+  for (const type of generated) {
+    if (!downloadResults.failed.includes(type)) continue;
+    workLog.warn(`${type} 下载失败，已由 main 本地生成`);
+  }
   return 'repaired';
 };
 

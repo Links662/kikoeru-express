@@ -63,7 +63,7 @@ describe('scan log files', function () {
 
     const content = await readScanLog(filename);
     expect(content).to.include('[INFO] 收集音声文件夹');
-    expect(content).to.include('[WARN] [RJ01731224] 存在多个文件夹.');
+    expect(content).to.include('[WARN] [RJ01731224] 存在多个文件夹');
 
     const logs = await listScanLogs();
     expect(logs).to.have.length(1);

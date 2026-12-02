@@ -54,50 +54,42 @@ const processSingleFolder = async (folder, counts, limiter) => {
 const performScan = async () => {
   assertScanSubsystemProcess();
 
-  try {
-    const limiter = createParallelLimiter();
-    await prepareCoverEnvironment();
+  const limiter = createParallelLimiter();
+  await prepareCoverEnvironment();
 
-    const counts = {
-      succeeded: 0,
-      skipped: 0,
-      failed: 0,
-      pending: 0
-    };
+  const counts = {
+    succeeded: 0,
+    skipped: 0,
+    failed: 0,
+    pending: 0
+  };
 
-    const folderList = await collectAllFolders();
-    const { uniqueFolderList } = handleDeduplication(folderList);
+  const folderList = await collectAllFolders();
+  const { uniqueFolderList } = handleDeduplication(folderList);
 
-    reporter.main('同步路径与本地数据', { type: 'section' });
-    if (config.skipCleanup) {
-      reporter.main('根据设置跳过路径重映射与清理.', {
-        type: 'entry'
-      });
-    } else {
-      const remapResult = await remapMovedWorks(folderList);
-      await runCleanupStep(
-        folderList.length,
-        remapResult.protectedWorkIds
-      );
-    }
-
-    reporter.main('处理音声作品', { type: 'section' });
-    await Promise.all(
-      uniqueFolderList.map(folder => (
-        processSingleFolder(folder, counts, limiter)
-      ))
-    );
-
-    return createScanTaskSummary([
-      createScanStageResult('scan', counts)
-    ]);
-  } catch (err) {
-    reporter.main(`扫描过程中出错: ${err.message}`, {
-      level: 'error',
-      type: 'summary'
+  reporter.main('同步路径与本地数据', { type: 'section' });
+  if (config.skipCleanup) {
+    reporter.main('根据设置跳过路径重映射与清理', {
+      type: 'entry'
     });
-    throw err;
+  } else {
+    const remapResult = await remapMovedWorks(folderList);
+    await runCleanupStep(
+      folderList.length,
+      remapResult.protectedWorkIds
+    );
   }
+
+  reporter.main('处理音声作品', { type: 'section' });
+  await Promise.all(
+    uniqueFolderList.map(folder => (
+      processSingleFolder(folder, counts, limiter)
+    ))
+  );
+
+  return createScanTaskSummary([
+    createScanStageResult('scan', counts)
+  ]);
 };
 
 module.exports = {

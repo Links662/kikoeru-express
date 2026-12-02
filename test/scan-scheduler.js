@@ -3,12 +3,13 @@ const chai = require('chai');
 const expect = chai.expect;
 const { createScanScheduler } = require('../state/scanScheduler');
 
-const createHarness = (startScanResult = 'started') => {
+const createHarness = (startScanResult = 'started', options = {}) => {
   let current = new Date('2026-11-28T00:00:00.000Z');
   let timerId = 0;
   const scheduled = [];
   const scannerCalls = [];
   const triggerUpdates = [];
+  const errors = [];
   let scannerEventHandler = null;
 
   const database = {
@@ -28,6 +29,7 @@ const createHarness = (startScanResult = 'started') => {
   const scanner = {
     startScan: (kind, source) => {
       scannerCalls.push({ kind, source });
+      if (options.startScanError) throw options.startScanError;
       return startScanResult;
     },
     onEvent: handler => {
@@ -44,7 +46,10 @@ const createHarness = (startScanResult = 'started') => {
       scheduled.push({ id: timerId, callback, delay });
       return timerId;
     },
-    clearTimeout: () => {}
+    clearTimeout: () => {},
+    output: {
+      error: (...args) => errors.push(args)
+    }
   });
 
   return {
@@ -52,6 +57,7 @@ const createHarness = (startScanResult = 'started') => {
     scheduled,
     scannerCalls,
     triggerUpdates,
+    errors,
     emitScanState: state => scannerEventHandler('SCAN_STATE', state),
     advanceTo: value => {
       current = new Date(value);
@@ -131,6 +137,21 @@ describe('scan scheduler', function () {
     await harness.scheduled[0].callback();
 
     expect(harness.triggerUpdates[0].status).to.equal('skipped_duplicate');
+    harness.scheduler.stop();
+  });
+
+  it('includes automation type, cron and id in error logs', async function () {
+    const failure = new Error('启动失败');
+    const harness = createHarness('started', { startScanError: failure });
+    await harness.scheduler.start();
+    harness.advanceTo('2026-11-28T19:00:00.000Z');
+
+    await harness.scheduled[0].callback();
+
+    expect(harness.errors[0]).to.deep.equal([
+      '自动化 #7（作品刷新，0 3 * * *）启动失败:',
+      failure
+    ]);
     harness.scheduler.stop();
   });
 });

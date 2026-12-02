@@ -37,7 +37,7 @@ router.get('/',
       });
     } catch(err) {
       res.status(500).send({error: '查询过程中出错'});
-      console.error(err)
+      console.error('查询作品进度与评分失败:', err)
     }
 });
 

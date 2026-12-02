@@ -99,7 +99,7 @@ const createScannerState = (options = {}) => {
     try {
       logFilePath = createLogFilePath(task);
     } catch (err) {
-      output.error(err);
+      output.error(`创建扫描日志文件失败（${task.kind} #${task.id}）:`, err);
     }
 
     const worker = fork(SCANNER_ENTRY[task.kind], [], {
@@ -145,7 +145,7 @@ const createScannerState = (options = {}) => {
     });
 
     worker.on('error', (err) => {
-      output.error(err);
+      output.error(`扫描 worker 运行失败（${task.kind} #${task.id}）:`, err);
       if (scanner === worker) finalize(true);
     });
 
@@ -178,7 +178,7 @@ const createScannerState = (options = {}) => {
           publishState();
           return;
         } catch (err) {
-          output.error(err);
+          output.error(`启动扫描 worker 失败（${promoted.task.kind} #${promoted.task.id}）:`, err);
           markCurrentError();
           promoted = promoteNextTask(queue, now());
         }
@@ -245,7 +245,7 @@ const createScannerState = (options = {}) => {
     try {
       scanner.send({ exit: 1 });
     } catch (err) {
-      output.error(err);
+      output.error(`向扫描 worker 发送终止指令失败（${current.kind} #${current.id}）:`, err);
       if (scanner) scanner.kill();
       scanner = null;
       stopping = false;

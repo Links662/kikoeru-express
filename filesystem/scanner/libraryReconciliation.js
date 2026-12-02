@@ -39,6 +39,16 @@ const performCleanup = async (
     orphanCounts = await db.cleanupOrphanEntities(trx);
   });
 
+  for (const workId of removedWorkIds) {
+    reporter.main(
+      `[${formatRJLabel(workId)}] 删除失效作品记录`,
+      {
+        level: 'warn',
+        type: 'entry'
+      }
+    );
+  }
+
   // 数据库提交成功后再删除文件，避免事务回滚时封面已经丢失。
   for (const workId of removedWorkIds) {
     try {
@@ -159,23 +169,15 @@ const remapMovedWorks = async (folderList) => {
     });
   }
 
-  for (const {
-    work,
-    currentRootFolder,
-    targetRootFolder,
-    target
-  } of remaps) {
-    const oldRoot = currentRootFolder
-      ? currentRootFolder.name
-      : `#${work.root_folder_id}`;
+  for (const { work } of remaps) {
     reporter.forWork(work.id).detail(
-      `已重映射路径: ${oldRoot}:${work.dir} -> ${targetRootFolder.name}:${target.relativePath}`,
+      '已重映射作品目录',
       { type: 'entry' }
     );
   }
   for (const { work, candidates } of ambiguous) {
     reporter.forWork(work.id).warn(
-      `原路径不存在，但发现 ${candidates.length} 个候选目录，保留原记录等待人工处理.`,
+      `原路径不存在，发现 ${candidates.length} 个候选目录，保留原记录等待人工处理`,
       { level: 'warn', type: 'entry' }
     );
   }
