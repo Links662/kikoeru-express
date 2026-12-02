@@ -17,7 +17,6 @@ const SCAN_TASK_SOURCE = Object.freeze({
 const SCAN_TASK_START_RESULT = Object.freeze({
   started: 'started',
   queued: 'queued',
-  rejectedBusy: 'rejected_busy',
   skippedDuplicate: 'skipped_duplicate',
   skippedStopping: 'skipped_stopping'
 });
@@ -31,7 +30,7 @@ const SCAN_TASK_STATUS_VALUES = Object.freeze(
  * @typedef {{ type: 'manual' }} ManualScanSource
  * @typedef {{ type: 'automation', automationId: number }} AutomationScanSource
  * @typedef {ManualScanSource|AutomationScanSource} ScanTaskSource
- * @typedef {'started'|'queued'|'rejected_busy'|'skipped_duplicate'|'skipped_stopping'} ScanTaskStartResult
+ * @typedef {'started'|'queued'|'skipped_duplicate'|'skipped_stopping'} ScanTaskStartResult
  *
  * @typedef {object} ScanTask
  * @property {number|null} id

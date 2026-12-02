@@ -33,7 +33,7 @@ describe('scanner state', function () {
     );
   });
 
-  it('queues automatic tasks by type and rejects manual tasks while busy', function () {
+  it('queues manual and automatic tasks by type while busy', function () {
     const harness = createHarness();
 
     expect(harness.state.startScan('scan')).to.equal('started');
@@ -49,10 +49,12 @@ describe('scanner state', function () {
       type: 'automation',
       automationId: 8
     })).to.equal('skipped_duplicate');
-    expect(harness.state.startScan('tags')).to.equal('rejected_busy');
+    expect(harness.state.startScan('scan')).to.equal('skipped_duplicate');
+    expect(harness.state.startScan('tags')).to.equal('queued');
+    expect(harness.state.startScan('tags')).to.equal('skipped_duplicate');
 
     const queued = harness.state.getState().queue;
-    expect(queued).to.have.length(1);
+    expect(queued).to.have.length(2);
     expect(queued[0]).to.deep.include({
       id: 2,
       kind: 'update',
@@ -63,15 +65,21 @@ describe('scanner state', function () {
       status: 'queued',
       queuedAt: '2026-11-29T12:00:00.000Z'
     });
+    expect(queued[1]).to.deep.include({
+      id: 3,
+      kind: 'tags',
+      source: {
+        type: 'manual'
+      },
+      status: 'queued',
+      queuedAt: '2026-11-29T12:00:00.000Z'
+    });
   });
 
-  it('starts the next queued automatic task when the current task exits', function () {
+  it('starts the next queued manual task when the current task exits', function () {
     const harness = createHarness();
     harness.state.startScan('scan');
-    harness.state.startScan('tags', {
-      type: 'automation',
-      automationId: 7
-    });
+    harness.state.startScan('tags');
 
     harness.workers[0].emit('message', {
       event: 'SCAN_FINISHED',
@@ -98,8 +106,7 @@ describe('scanner state', function () {
       kind: 'tags'
     });
     expect(harness.state.getState().currentTask.source).to.deep.equal({
-      type: 'automation',
-      automationId: 7
+      type: 'manual'
     });
     expect(harness.state.getState().queue).to.deep.equal([]);
   });

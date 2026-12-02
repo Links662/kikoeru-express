@@ -199,7 +199,7 @@ const createScannerState = (options = {}) => {
   };
 
   /**
-   * 忙碌时只接受自动任务入队；手动任务返回 rejected_busy。
+   * 忙碌时手动和自动任务都按类型排队，同一类型只保留一项。
    */
   const startScan = (kind, source = { type: SCAN_TASK_SOURCE.manual }) => {
     assertScanKind(kind);
@@ -209,14 +209,21 @@ const createScannerState = (options = {}) => {
       return SCAN_TASK_START_RESULT.started;
     }
 
-    if (normalizedSource.type === SCAN_TASK_SOURCE.manual) {
-      publishState();
-      return SCAN_TASK_START_RESULT.rejectedBusy;
-    }
     if (stopping) {
       return SCAN_TASK_START_RESULT.skippedStopping;
     }
-    if (queue.tasks.slice(1).some(task => task.kind === kind)) {
+    const current = getCurrentTask(queue);
+    const currentIsActive = current && (
+      current.kind === kind &&
+      (
+        current.status === SCAN_TASK_STATUS.running ||
+        current.status === SCAN_TASK_STATUS.stopping
+      )
+    );
+    if (
+      currentIsActive ||
+      queue.tasks.slice(1).some(task => task.kind === kind)
+    ) {
       return SCAN_TASK_START_RESULT.skippedDuplicate;
     }
 
