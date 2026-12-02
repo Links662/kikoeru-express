@@ -61,32 +61,6 @@ const applyWorkFilters = (query, { nsfw, subtitle } = {}) => {
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
 /**
- * 补录作品抓取到的当前语言标签名称，已有译文不覆盖。
- */
-const insertMissingTagTranslations = async (
-  trx,
-  tags,
-  language = config.scrapeLanguage
-) => {
-  const locale = language;
-  const namesById = new Map();
-
-  for (const tag of Array.isArray(tags) ? tags : []) {
-    const id = Number(tag && tag.id);
-    const name = typeof (tag && tag.name) === 'string' ? tag.name.trim() : '';
-    if (!Number.isInteger(id) || id <= 0 || !name || namesById.has(id)) continue;
-    namesById.set(id, name);
-  }
-
-  for (const [id, name] of namesById) {
-    await trx.raw(
-      'INSERT OR IGNORE INTO t_tag_translation(id, locale, name) VALUES (?, ?, ?)',
-      [id, locale, name]
-    );
-  }
-};
-
-/**
  * 按精确名称查找或创建声优，并返回数据库分配的短整数 ID。
  */
 const getOrCreateVaId = async (trx, name) => {
@@ -145,8 +119,6 @@ const insertWorkMetadata = (work, database = knex) => database.transaction(trx =
       insert_time: knex.fn.now()
     }))
   .then(async () => {
-    await insertMissingTagTranslations(trx, work.tags);
-
     for (const tag of work.tags) {
       await trx.raw('INSERT OR IGNORE INTO t_tag(id, name) VALUES (?, ?)', [
         tag.id,
@@ -209,7 +181,6 @@ const applyWorkMetadataUpdate = async (trx, work, options = {}) => {
 
   // Rebuild the work's tag list from the current scrape.
   await trx('r_tag_work').where('work_id', work.id).del();
-  await insertMissingTagTranslations(trx, work.tags);
   for (const tag of work.tags) {
     await trx.raw('INSERT OR IGNORE INTO t_tag(id, name) VALUES (?, ?)', [
       tag.id,

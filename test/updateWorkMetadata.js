@@ -3,7 +3,6 @@ const chai = require('chai');
 const expect = chai.expect;
 const knexFactory = require('knex');
 
-const { config } = require('../config');
 const {
   applyWorkMetadataUpdate,
   deferWorkRefresh
@@ -11,10 +10,8 @@ const {
 
 describe('work metadata updates', function () {
   let knex;
-  let originalScrapeLanguage;
 
   beforeEach(async function () {
-    originalScrapeLanguage = config.scrapeLanguage;
     knex = knexFactory({
       client: 'sqlite3',
       connection: { filename: ':memory:' },
@@ -46,12 +43,6 @@ describe('work metadata updates', function () {
       .createTable('t_tag', table => {
         table.increments('id').primary();
         table.string('name').notNullable();
-      })
-      .createTable('t_tag_translation', table => {
-        table.integer('id').notNullable();
-        table.string('locale').notNullable();
-        table.string('name').notNullable();
-        table.primary(['id', 'locale']);
       })
       .createTable('t_va', table => {
         table.increments('id').primary();
@@ -95,7 +86,6 @@ describe('work metadata updates', function () {
   });
 
   afterEach(async function () {
-    config.scrapeLanguage = originalScrapeLanguage;
     await knex.destroy();
   });
 
@@ -202,31 +192,6 @@ describe('work metadata updates', function () {
     expect((await knex('t_tag').where('id', 3).first()).name).to.equal('现有名称');
     expect(await knex('r_tag_work').where('work_id', 100).pluck('tag_id'))
       .to.deep.equal([3]);
-  });
-
-  it('adds missing scrape-language translations without overwriting existing ones', async function () {
-    config.scrapeLanguage = 'zh-tw';
-    await knex('t_tag_translation').insert({
-      id: 2,
-      locale: 'zh-tw',
-      name: '既有譯名'
-    });
-
-    await applyWorkMetadataUpdate(knex, metadata({
-      tags: [
-        { id: 2, name: '這次抓到的名稱' },
-        { id: 5, name: '新標籤' }
-      ]
-    }));
-
-    expect(await knex('t_tag_translation')
-      .whereIn('id', [2, 5])
-      .orderBy('id')
-      .select('id', 'locale', 'name'))
-      .to.deep.equal([
-        { id: 2, locale: 'zh-tw', name: '既有譯名' },
-        { id: 5, locale: 'zh-tw', name: '新標籤' }
-      ]);
   });
 
   it('defers refresh without modifying metadata', async function () {
