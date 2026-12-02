@@ -4,6 +4,7 @@ const expect = chai.expect;
 const fs = require('fs');
 const path = require('path');
 
+const { config } = require('../config');
 const scraperAxios = require('../scraper/axios');
 const {
   scrapeProductWorkMetadataFromDLsite,
@@ -23,9 +24,11 @@ const scrapeProductFixture = async (name, id) => {
 
 describe('DLsite metadata scraping', function () {
   const originalRetryGet = scraperAxios.retryGet;
+  const originalScrapeLanguage = config.scrapeLanguage;
 
   afterEach(function () {
     scraperAxios.retryGet = originalRetryGet;
+    config.scrapeLanguage = originalScrapeLanguage;
   });
 
   it('maps title, circle, tags, voice actors and release date', async function () {
@@ -186,6 +189,21 @@ describe('DLsite metadata scraping', function () {
     expect(work.release).to.equal('2024-04-01');
     expect(work.dl_count).to.equal(1234);
     expect(work.review_count).to.equal(12);
+  });
+
+  it('requests product metadata in the configured scrape language', async function () {
+    const calls = [];
+    config.scrapeLanguage = 'zh-tw';
+    scraperAxios.retryGet = async (url) => {
+      calls.push(url);
+      return { data: loadFixture('dlsite-product-rj01171233.json') };
+    };
+
+    await scrapeProductWorkMetadataFromDLsite(1171233);
+
+    expect(calls).to.deep.equal([
+      'https://www.dlsite.com/maniax/api/=/product.json?workno=RJ01171233&locale=zh_TW'
+    ]);
   });
 
   it('does not fall back to the legacy page when product.json fails', async function () {

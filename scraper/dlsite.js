@@ -1,5 +1,6 @@
 const cheerio = require('cheerio');
 
+const { config } = require('../config');
 const axios = require('./axios');
 const { hasLetter } = require('./utils');
 const scrapeWorkMetadataFromHVDB = require('./hvdb');
@@ -7,6 +8,11 @@ const { formatRJLabel } = require('../utils/workId');
 const { normalizeVoiceActorName } = require('../utils/voiceActorName');
 
 const TAG_CATALOG_LANGUAGES = ['ja-jp', 'zh-cn', 'zh-tw'];
+const DLSITE_LOCALES = Object.freeze({
+  'ja-jp': 'ja_JP',
+  'zh-cn': 'zh_CN',
+  'zh-tw': 'zh_TW'
+});
 
 const dlsiteBlockedError = message => Object.assign(new Error(message), {
   code: 'DLSITE_BLOCKED',
@@ -63,8 +69,8 @@ const rejectRequestError = (reject, url, label) => (error) => {
  */
 const scrapeProductWorkMetadataFromDLsite = (id) => new Promise((resolve, reject) => {
   const rjLabel = formatRJLabel(id);
-  // product.json 只稳定提供日文和英文元数据；中文标签由分类页同步到 t_tag。
-  const url = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjLabel}&locale=ja_JP`;
+  const locale = DLSITE_LOCALES[config.scrapeLanguage];
+  const url = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjLabel}&locale=${locale}`;
 
   axios.retryGet(url, { retry: {} })
     .then((response) => {

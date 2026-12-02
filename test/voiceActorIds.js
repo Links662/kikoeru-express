@@ -3,12 +3,15 @@ const chai = require('chai');
 const expect = chai.expect;
 const knexFactory = require('knex');
 
+const { config } = require('../config');
 const { insertWorkMetadata } = require('../database/db');
 
 describe('voice actor integer IDs', function () {
   let knex;
+  let originalScrapeLanguage;
 
   beforeEach(async function () {
+    originalScrapeLanguage = config.scrapeLanguage;
     knex = knexFactory({
       client: 'sqlite3',
       connection: { filename: ':memory:' },
@@ -43,6 +46,12 @@ describe('voice actor integer IDs', function () {
         table.increments('id').primary();
         table.string('name').notNullable();
       })
+      .createTable('t_tag_translation', table => {
+        table.integer('id').notNullable();
+        table.string('locale').notNullable();
+        table.string('name').notNullable();
+        table.primary(['id', 'locale']);
+      })
       .createTable('t_va', table => {
         table.increments('id').primary();
         table.string('name').notNullable().unique();
@@ -60,6 +69,7 @@ describe('voice actor integer IDs', function () {
   });
 
   afterEach(async function () {
+    config.scrapeLanguage = originalScrapeLanguage;
     await knex.destroy();
   });
 
@@ -99,7 +109,7 @@ describe('voice actor integer IDs', function () {
     works.forEach(work => expect(work.update_time).to.match(/^\d{4}-\d{2}-\d{2} /));
   });
 
-  it('creates missing tag ids with their Japanese names', async function () {
+  it('creates missing tag ids and Japanese translations by default', async function () {
     await insertWorkMetadata(metadata(102, [], [
       { id: 77, name: '日语标签' },
       { id: 78, name: '另一个日语标签' }
@@ -115,5 +125,26 @@ describe('voice actor integer IDs', function () {
         { id: 77, name: '日语标签' },
         { id: 78, name: '另一个日语标签' }
       ]);
+    expect(await knex('t_tag_translation')
+      .whereIn('id', [77, 78])
+      .orderBy('id')
+      .select('id', 'locale', 'name'))
+      .to.deep.equal([
+        { id: 77, locale: 'ja-jp', name: '日语标签' },
+        { id: 78, locale: 'ja-jp', name: '另一个日语标签' }
+      ]);
+  });
+
+  it('stores missing tags with the configured scrape language', async function () {
+    config.scrapeLanguage = 'zh-tw';
+
+    await insertWorkMetadata(metadata(103, [], [
+      { id: 79, name: '繁體標籤' }
+    ]), knex);
+
+    expect(await knex('t_tag_translation')
+      .where({ id: 79, locale: 'zh-tw' })
+      .first())
+      .to.deep.equal({ id: 79, locale: 'zh-tw', name: '繁體標籤' });
   });
 });

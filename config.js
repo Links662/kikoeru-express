@@ -48,6 +48,7 @@ const runtimeDefaults = {
   rewindSeekTime: 5,
   forwardSeekTime: 30,
   tagLanguage: 'zh-cn',
+  scrapeLanguage: 'ja-jp',
   retry: 5,
   dlsiteTimeout: 10000,
   metadataScanBatchSize: 100,

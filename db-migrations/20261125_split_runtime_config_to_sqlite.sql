@@ -22,6 +22,7 @@ INSERT OR IGNORE INTO t_app_setting (key, value) VALUES
   ('forwardSeekTime', '30'),
   ('expiresIn', '2592000'),
   ('tagLanguage', '"zh-cn"'),
+  ('scrapeLanguage', '"ja-jp"'),
   ('retry', '5'),
   ('dlsiteTimeout', '10000'),
   ('hvdbTimeout', '10000'),
