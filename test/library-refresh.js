@@ -14,8 +14,11 @@ const immediateLimiter = {
 
 const createOutput = () => {
   const results = [];
+  const mainLogs = [];
   return {
     results,
+    mainLogs,
+    main: (message, options) => mainLogs.push([message, options]),
     recordResult: (...args) => results.push(args),
     forWork: () => ({ error: () => {} })
   };
@@ -69,6 +72,11 @@ describe('library refresh orchestration', function () {
       '字幕：更新成功',
       '封面：处理失败'
     ]);
+    expect(output.mainLogs).to.deep.equal([
+      ['刷新作品信息', { type: 'section' }],
+      ['本次选择 2 个作品进行刷新', { type: 'entry' }],
+      ['刷新作品', { type: 'section' }]
+    ]);
     expect(result).to.deep.equal({
       stages: [{
         stage: 'metadata',
@@ -111,6 +119,10 @@ describe('library refresh orchestration', function () {
       failed: 0,
       pending: 0
     });
+    expect(output.mainLogs).to.deep.equal([
+      ['刷新作品信息', { type: 'section' }],
+      ['没有需要刷新的作品', { type: 'entry' }]
+    ]);
   });
 
   it('reports blocked metadata as pending for every affected work', async function () {

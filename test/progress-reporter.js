@@ -142,7 +142,7 @@ describe('scan progress reporter', function () {
     expect(events[1].payload.mainLogs).to.have.length(2);
     expect(events[1].payload.mainLogs[0]).to.include({
       type: 'section',
-      message: '结果'
+      message: '执行结果'
     });
     expect(events[1].payload.mainLogs.at(-1)).to.include({
       type: 'summary',
@@ -153,7 +153,7 @@ describe('scan progress reporter', function () {
       event: 'SCAN_FINISHED',
       payload: { summary }
     });
-    expect(consoleLines.at(-2).message).to.equal('▶ 结果');
+    expect(consoleLines.at(-2).message).to.equal('▶ 执行结果');
     expect(consoleLines.at(-1).level).to.equal('log');
     expect(consoleLines.at(-1).message).to.include(
       '本地扫描: 新增 1'

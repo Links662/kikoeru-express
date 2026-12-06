@@ -43,6 +43,7 @@ const createLibraryRefresh = ({
   assertWorker = assertScanSubsystemProcess
 } = {}) => async () => {
   assertWorker();
+  output.main('刷新作品信息', { type: 'section' });
 
   const selectDueWorks = getDueWorks || require('../../database/db')
     .getWorksDueForMetadataScan;
@@ -50,6 +51,12 @@ const createLibraryRefresh = ({
     batchSize: config.metadataScanBatchSize,
     staleDays: config.metadataScanStaleDays
   });
+  output.main(
+    works.length > 0
+      ? `本次选择 ${works.length} 个作品进行刷新`
+      : '没有需要刷新的作品',
+    { type: 'entry' }
+  );
   const counts = {
     metadata: createStageCounts(),
     subtitle: createStageCounts(),
@@ -61,6 +68,9 @@ const createLibraryRefresh = ({
   };
 
   await prepareCovers();
+  if (works.length > 0) {
+    output.main('刷新作品', { type: 'section' });
+  }
 
   const recordOutcome = (workId, stage, status) => {
     const category = classifyOperationOutcome(status);

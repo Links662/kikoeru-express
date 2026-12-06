@@ -42,7 +42,7 @@ describe('scan worker messages', function () {
     expect(reporter.calls).to.deep.equal([
       'init-state',
       {
-        message: '结果',
+        message: '执行结果',
         options: { type: 'section' }
       },
       {

@@ -75,7 +75,7 @@ describe('scan log files', function () {
     expect(content).to.include('[INFO] 收集音声文件夹');
     expect(content).to.include('[WARN] [RJ01731224] 存在多个文件夹');
     const lines = content.trim().split(/\r?\n/);
-    expect(lines.at(-2)).to.include('[INFO] 结果');
+    expect(lines.at(-2)).to.include('[INFO] 执行结果');
     expect(lines.at(-1)).to.include('[SUCCESS] 本地扫描: 新增 1');
 
     const logs = await listScanLogs();

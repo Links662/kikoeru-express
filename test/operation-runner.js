@@ -125,7 +125,7 @@ describe('scan operation runner', function () {
     expect(harness.calls).to.deep.equal([
       'assert-worker',
       'load-settings',
-      ['main', '结果'],
+      ['main', '执行结果'],
       ['main', '本地扫描失败: 扫描失败'],
       'close',
       'destroy'
@@ -178,7 +178,7 @@ describe('scan operation runner', function () {
     expect(harness.calls).to.deep.equal([
       'assert-worker',
       'load-settings',
-      ['main', '结果'],
+      ['main', '执行结果'],
       ['main', '标签同步失败: tags 扫描必须返回 2 个阶段结果.'],
       'close',
       'destroy'
