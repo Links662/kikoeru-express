@@ -29,12 +29,12 @@ describe('scanner log routes', function () {
 
     const scanDir = ensureScanLogDir();
     fs.writeFileSync(
-      path.join(scanDir, '20261201-132509-scan-12.log'),
+      path.join(scanDir, '20261201.log'),
       '2026-12-01 13:25:09 [INFO] 扫描开始\n',
       'utf8'
     );
     fs.writeFileSync(
-      path.join(scanDir, '20261201-142509-update-13.log'),
+      path.join(scanDir, '20261130.log'),
       '2026-12-01 14:25:09 [WARN] [RJ01731224] 存在多个文件夹.\n',
       'utf8'
     );
@@ -59,14 +59,15 @@ describe('scanner log routes', function () {
     const response = await axios.get(`${baseUrl}/api/scanner/logs`);
 
     expect(response.data.logs.map(log => log.filename)).to.deep.equal([
-      '20261201-142509-update-13.log',
-      '20261201-132509-scan-12.log'
+      '20261201.log',
+      '20261130.log'
     ]);
+    expect(response.data.logs[0].date).to.equal('2026-12-01');
   });
 
   it('returns one scan log as plain text without a download header', async function () {
     const response = await axios.get(
-      `${baseUrl}/api/scanner/logs/20261201-132509-scan-12.log`,
+      `${baseUrl}/api/scanner/logs/20261201.log`,
       { responseType: 'text' }
     );
 

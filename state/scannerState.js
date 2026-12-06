@@ -39,9 +39,7 @@ const createScannerState = (options = {}) => {
   const createLogFilePath = options.createLogFilePath || (task => {
     const logDir = ensureScanLogDir();
     return path.join(logDir, createScanLogFilename({
-      startedAt: task.startedAt,
-      kind: task.kind,
-      taskId: task.id
+      date: task.startedAt
     }));
   });
 

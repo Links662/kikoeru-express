@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { config } = require('../config');
 
-const SCAN_LOG_PATTERN = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(scan|update|tags)-(\d+)\.log$/;
+const DAILY_SCAN_LOG_PATTERN = /^(\d{4})(\d{2})(\d{2})\.log$/;
 
 const pad = value => String(value).padStart(2, '0');
 
@@ -19,58 +19,45 @@ const ensureScanLogDir = (logDir = getScanLogDir()) => {
   return resolved;
 };
 
-const createScanLogFilename = ({
-  startedAt = new Date(),
-  kind,
-  taskId
-}) => {
-  const date = new Date(startedAt);
-  if (Number.isNaN(date.getTime())) {
-    throw new Error('扫描开始时间无效，无法创建日志文件名.');
-  }
-  if (!['scan', 'update', 'tags'].includes(kind)) {
-    throw new Error(`未知扫描类型，无法创建日志文件名: ${kind}`);
+const createScanLogFilename = ({ date = new Date() } = {}) => {
+  const logDate = new Date(date);
+  if (Number.isNaN(logDate.getTime())) {
+    throw new Error('日志日期无效，无法创建日志文件名.');
   }
 
-  const taskPart = Number.isSafeInteger(Number(taskId)) ? Number(taskId) : 0;
   return [
-    date.getFullYear(),
-    pad(date.getMonth() + 1),
-    pad(date.getDate())
-  ].join('') +
-    `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}` +
-    `-${kind}-${taskPart}.log`;
+    logDate.getFullYear(),
+    pad(logDate.getMonth() + 1),
+    pad(logDate.getDate())
+  ].join('') + '.log';
 };
 
 const parseScanLogFilename = filename => {
-  const match = SCAN_LOG_PATTERN.exec(filename);
+  const match = DAILY_SCAN_LOG_PATTERN.exec(filename);
   if (!match) return null;
 
   const [
     ,
     year,
     month,
-    day,
-    hour,
-    minute,
-    second,
-    kind,
-    taskId
+    day
   ] = match;
-  const startedAt = new Date(
+  const date = new Date(
     Number(year),
     Number(month) - 1,
-    Number(day),
-    Number(hour),
-    Number(minute),
-    Number(second)
+    Number(day)
   );
+  if (
+    date.getFullYear() !== Number(year) ||
+    date.getMonth() !== Number(month) - 1 ||
+    date.getDate() !== Number(day)
+  ) {
+    return null;
+  }
 
   return {
     filename,
-    kind,
-    taskId: Number(taskId),
-    startedAt: startedAt.toISOString()
+    date: `${year}-${month}-${day}`
   };
 };
 

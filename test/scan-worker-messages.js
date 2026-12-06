@@ -42,6 +42,10 @@ describe('scan worker messages', function () {
     expect(reporter.calls).to.deep.equal([
       'init-state',
       {
+        message: '结果',
+        options: { type: 'section' }
+      },
+      {
         message: '终止扫描进程.',
         options: { level: 'error', type: 'summary' }
       },

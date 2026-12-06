@@ -35,6 +35,7 @@ const createScanWorkerRunner = ({
     finish(assertScanTaskSummary(kind, summary));
   } catch (err) {
     output.error(`[${scanLabel}] 执行异常:`, err);
+    main('执行结果', { type: 'section' });
     main(`${scanLabel}失败: ${err.message || err}`, {
       level: 'error',
       type: 'summary'

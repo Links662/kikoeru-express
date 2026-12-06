@@ -121,7 +121,7 @@ describe('scan progress reporter', function () {
     expect(events).to.deep.equal([]);
   });
 
-  it('emits only the structured summary and writes a console log', function () {
+  it('adds the result section and summary to the main log timeline', function () {
     const { events, consoleLines, reporter } = createHarness();
     const summary = createScanTaskSummary([
       createScanStageResult('scan', {
@@ -134,17 +134,33 @@ describe('scan progress reporter', function () {
 
     reporter.finish(summary);
 
-    expect(events[0]).to.deep.equal({
+    expect(events.map(event => event.event)).to.deep.equal([
+      'SCAN_MAIN_LOGS',
+      'SCAN_MAIN_LOGS',
+      'SCAN_FINISHED'
+    ]);
+    expect(events[1].payload.mainLogs).to.have.length(2);
+    expect(events[1].payload.mainLogs[0]).to.include({
+      type: 'section',
+      message: '结果'
+    });
+    expect(events[1].payload.mainLogs.at(-1)).to.include({
+      type: 'summary',
+      level: 'success',
+      message: '本地扫描: 新增 1'
+    });
+    expect(events[2]).to.deep.equal({
       event: 'SCAN_FINISHED',
       payload: { summary }
     });
-    expect(consoleLines[0].level).to.equal('log');
-    expect(consoleLines[0].message).to.include(
+    expect(consoleLines.at(-2).message).to.equal('▶ 结果');
+    expect(consoleLines.at(-1).level).to.equal('log');
+    expect(consoleLines.at(-1).message).to.include(
       '本地扫描: 新增 1'
     );
-    expect(consoleLines[0].message).to.not.include('跳过 0');
-    expect(consoleLines[0].message).to.not.include('失败 0');
-    expect(consoleLines[0].message).to.not.include('暂停 0');
+    expect(consoleLines.at(-1).message).to.not.include('跳过 0');
+    expect(consoleLines.at(-1).message).to.not.include('失败 0');
+    expect(consoleLines.at(-1).message).to.not.include('暂停 0');
   });
 
   it('reports no changes without listing zero counters', function () {
@@ -160,7 +176,7 @@ describe('scan progress reporter', function () {
 
     reporter.finish(summary);
 
-    expect(consoleLines[0].message).to.include('本地扫描: 无变化');
+    expect(consoleLines.at(-1).message).to.include('本地扫描: 无变化');
   });
 
   it('emits the complete state requested by a new page', function () {

@@ -222,9 +222,10 @@ const createProgressReporter = ({
   };
 
   const finish = (summary) => {
+    main('执行结果', { type: 'section' });
     const message = formatScanSummary(summary);
     const level = getScanSummaryLevel(summary);
-    const log = createAndWriteLog(message, {
+    const log = main(message, {
       level,
       type: 'summary'
     });

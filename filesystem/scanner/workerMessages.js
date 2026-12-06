@@ -8,6 +8,7 @@ const createWorkerMessageHandler = ({
   if (message && message.emit === 'SCAN_INIT_STATE') {
     reporter.initState();
   } else if (message && message.exit) {
+    reporter.main('执行结果', { type: 'section' });
     reporter.main('终止扫描进程.', { level: 'error', type: 'summary' });
     Promise.resolve(close())
       .catch(() => {})
