@@ -71,10 +71,10 @@ const rejectRequestError = (reject, url, label) => (error) => {
  */
 const scrapeProductWorkMetadataFromDLsite = (
   id,
-  language = config.scrapeLanguage
+  language = config.tagLanguage
 ) => new Promise((resolve, reject) => {
   const rjLabel = formatRJLabel(id);
-  const locale = DLSITE_LOCALES[language];
+  const locale = DLSITE_LOCALES[language] || DLSITE_LOCALES['zh-cn'];
   const url = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjLabel}&locale=${locale}`;
 
   axios.retryGet(url, { retry: {} })

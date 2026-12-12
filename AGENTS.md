@@ -74,7 +74,7 @@ npm test
 - `t_tag(id, name)` 保持原结构，继续供作品查询读取。
 - `t_tag_translation(id, locale, name)` 保存多语言标签名称，主键为 `(id, locale)`。作品导入和刷新只维护 `t_tag`，不写翻译表；标签扫描在分类页同步后，会为完全缺失翻译的标签选择关联作品，抓取三种 locale 名称补齐缺失行。
 - `t_app_setting.tagLanguage` 是全站标签显示语言；全局语言变化或标签列表扫描完成后，只更新存在目标语言非空翻译的标签，其他 `t_tag.name` 保持不变。
-- `t_app_setting.scrapeLanguage` 是作品导入和刷新时请求 DLsite 的语言，取值为 `ja-jp`、`zh-cn`、`zh-tw`，与全站标签显示语言相互独立。
+- 作品导入和刷新时请求 DLsite 的语言统一使用 `t_app_setting.tagLanguage`，不维护独立的抓取语言配置。
 - 播放历史是 `(work_id, user_name)` 一条记录，`file_index` 表示最后播放的曲目；评论主键是 `(user_name, work_id)`；标签收藏等使用 `t_favourite`。
 
 ## 字幕规则（强制）

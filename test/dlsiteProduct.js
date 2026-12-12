@@ -25,11 +25,11 @@ const scrapeProductFixture = async (name, id) => {
 
 describe('DLsite metadata scraping', function () {
   const originalRetryGet = scraperAxios.retryGet;
-  const originalScrapeLanguage = config.scrapeLanguage;
+  const originalTagLanguage = config.tagLanguage;
 
   afterEach(function () {
     scraperAxios.retryGet = originalRetryGet;
-    config.scrapeLanguage = originalScrapeLanguage;
+    config.tagLanguage = originalTagLanguage;
   });
 
   it('maps title, circle, tags, voice actors and release date', async function () {
@@ -183,7 +183,7 @@ describe('DLsite metadata scraping', function () {
     const work = await scrapeWorkMetadataFromDLsite(1171233);
 
     expect(calls).to.include(
-      'https://www.dlsite.com/maniax/api/=/product.json?workno=RJ01171233&locale=ja_JP'
+      'https://www.dlsite.com/maniax/api/=/product.json?workno=RJ01171233&locale=zh_CN'
     );
     expect(calls.some(url => url.includes('/work/=/product_id/'))).to.equal(false);
     expect(work.title).to.equal('NoTitle');
@@ -192,9 +192,9 @@ describe('DLsite metadata scraping', function () {
     expect(work.review_count).to.equal(12);
   });
 
-  it('requests product metadata in the configured scrape language', async function () {
+  it('requests product metadata in the global tag display language', async function () {
     const calls = [];
-    config.scrapeLanguage = 'zh-tw';
+    config.tagLanguage = 'zh-tw';
     scraperAxios.retryGet = async (url) => {
       calls.push(url);
       return { data: loadFixture('dlsite-product-rj01171233.json') };
@@ -259,7 +259,7 @@ describe('DLsite metadata scraping', function () {
     expect(error).to.be.an('error');
     expect(error.message).to.equal(
       'DLsite 商品 API 请求失败（product API unavailable）: ' +
-      'https://www.dlsite.com/maniax/api/=/product.json?workno=RJ01171233&locale=ja_JP'
+      'https://www.dlsite.com/maniax/api/=/product.json?workno=RJ01171233&locale=zh_CN'
     );
     expect(calls.some(url => url.includes('/work/=/product_id/'))).to.equal(false);
   });
