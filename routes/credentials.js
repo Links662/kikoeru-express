@@ -1,10 +1,17 @@
 const express = require('express');
 const router = express.Router();
 const { check, body, validationResult } = require('express-validator');
-const { hashPassword } = require('../auth/password');
+const { hashPassword, verifyPassword, generateRandomPassword } = require('../auth/password');
 const { config } = require('../config');
 const db = require('../database/db');
 const { closeUserSockets } = require('../state/userSockets');
+const {
+  USER_SETTING_KEYS,
+  USER_SETTING_RANGES,
+  getCurrentUsername,
+  getUserSettings,
+  saveUserSettings
+} = require('../userSettings');
 
 const USER_GROUPS = ['user', 'administrator'];
 
@@ -18,6 +25,96 @@ const sendDbError = (res, next, err) => {
 };
 
 const toBoolean = value => value === true || value === 'true' || value === 1 || value === '1';
+
+// 个人设置请求体的校验：settings 必须是只包含已知键的非空对象，
+// 每个已知键再单独校验整数范围并用 toInt 归一化。
+const settingsValidators = [
+  body('settings')
+    .custom(value => {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error('settings 必须为对象.');
+      }
+      const keys = Object.keys(value);
+      if (keys.length === 0) {
+        throw new Error('settings 至少需要包含一个设置项.');
+      }
+      const unknownKeys = keys.filter(key => !USER_SETTING_KEYS.includes(key));
+      if (unknownKeys.length > 0) {
+        throw new Error(`未知的设置项: ${unknownKeys.join(', ')}.`);
+      }
+      return true;
+    }),
+  ...USER_SETTING_KEYS.map(key => body(`settings.${key}`)
+    .optional()
+    .isInt({ min: USER_SETTING_RANGES[key].min, max: USER_SETTING_RANGES[key].max })
+    .withMessage(`${key} 必须为 ${USER_SETTING_RANGES[key].min} 到 ${USER_SETTING_RANGES[key].max} 之间的整数.`)
+    .toInt())
+];
+
+// 读取当前登录用户自己的设置；管理员和普通用户都可以使用。
+router.get('/settings', async (req, res, next) => {
+  try {
+    const settings = await getUserSettings(getCurrentUsername(req));
+    res.send({ settings });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 只保存当前登录用户自己的设置；请求体里即使带了用户名也不会被采用。
+router.put('/settings', settingsValidators, async (req, res, next) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(422).send({ errors: errors.array() });
+  }
+
+  try {
+    const settings = await saveUserSettings(getCurrentUsername(req), req.body.settings);
+    res.send({ message: '设置已保存.', settings });
+  } catch (err) {
+    sendDbError(res, next, err);
+  }
+});
+
+// 修改自己的密码：先校验当前密码，再写入新密码的哈希；不需要管理员权限。
+router.put('/password', [
+  body('currentPassword')
+    .isString()
+    .withMessage('当前密码必须为字符串.')
+    .notEmpty()
+    .withMessage('当前密码不能为空.'),
+  body('newPassword')
+    .isString()
+    .withMessage('新密码必须为字符串.')
+    .isLength({ min: 5 })
+    .withMessage('密码长度至少为 5')
+], async (req, res, next) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(422).send({ errors: errors.array() });
+  }
+
+  const username = getCurrentUsername(req);
+
+  try {
+    const user = await db.getUserWithPassword(username);
+    if (!user) {
+      return res.status(404).send({ error: '用户不存在.' });
+    }
+    if (!(await verifyPassword(req.body.currentPassword, user.password))) {
+      return res.status(422).send({ error: '当前密码不正确.' });
+    }
+
+    await db.updateUser({
+      name: username,
+      password: await hashPassword(req.body.newPassword)
+    });
+    res.set('Cache-Control', 'no-store');
+    res.send({ message: '密码修改成功，请重新登录.' });
+  } catch (err) {
+    sendDbError(res, next, err);
+  }
+});
 
 router.post('/user', [
   check('name')
@@ -61,47 +158,39 @@ router.post('/user', [
   }
 });
 
+// 修改用户信息：只允许管理员修改用户组，不再允许通过这里修改任意用户的密码。
+// 用户修改自己的密码请走 PUT /api/credentials/password；
+// 管理员重置他人密码请走 POST /api/credentials/user/reset-password。
 router.put('/user', [
   check('name')
     .isLength({ min: 5 })
     .withMessage('用户名长度至少为 5'),
-  body('newPassword')
-    .custom(value => {
-      if (value === undefined || value === null || value === '') return true;
-      if (typeof value !== 'string' || value.length < 5) {
-        throw new Error('密码长度至少为 5');
-      }
-      return true;
-    }),
   body('group')
     .optional()
     .isIn(USER_GROUPS)
     .withMessage(`用户组名称必须为 ['user', 'administrator'] 的一个.`)
 ], async (req, res, next) => {
+  if (!isAdministrator(req)) {
+    return res.status(403).send({ error: '只有 administrator 账号能修改用户信息.' });
+  }
+
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
-    return res.status(422).json({errors: errors.array()});
+    return res.status(422).json({ errors: errors.array() });
   }
 
   const name = req.body.name;
   const wantsGroupChange = Object.prototype.hasOwnProperty.call(req.body, 'group');
-  const wantsPasswordChange = typeof req.body.newPassword === 'string' && req.body.newPassword.length > 0;
   const isSelf = req.user !== undefined && req.user.name === name;
 
-  if (!wantsGroupChange && !wantsPasswordChange) {
+  if (!wantsGroupChange) {
     return res.status(422).send({ error: '没有需要修改的用户信息.' });
-  }
-
-  // 用户组涉及权限，只允许管理员修改；普通用户可以修改自己的密码。
-  if (!isAdministrator(req) && (!isSelf || wantsGroupChange)) {
-    return res.status(403).send({ error: '只能修改自己账号的密码.' });
   }
 
   try {
     const result = await db.updateUser({
       name,
-      password: wantsPasswordChange ? await hashPassword(req.body.newPassword) : undefined,
-      group: wantsGroupChange ? req.body.group : undefined
+      group: req.body.group
     });
 
     // 用户组变化后关闭现有 Socket，避免旧连接继续使用修改前的权限。
@@ -109,13 +198,48 @@ router.put('/user', [
       closeUserSockets(name);
     }
 
-    // self 告诉前端修改的是调用者自己的账号；涉及密码或权限变化时需要重新登录。
+    // self 告诉前端修改的是调用者自己的账号；涉及权限变化时需要重新登录。
     res.send({
       message: '用户信息修改成功.',
       self: isSelf,
       group: result.group,
-      groupChanged: result.groupChanged,
-      passwordChanged: result.passwordChanged
+      groupChanged: result.groupChanged
+    });
+  } catch (err) {
+    sendDbError(res, next, err);
+  }
+});
+
+// 管理员重置任意用户的密码：服务端生成随机密码，只在本次响应中返回一次。
+// 不写日志，也不主动断开 Socket——密码变更不等于账号被禁用或删除。
+router.post('/user/reset-password', [
+  check('name')
+    .isLength({ min: 5 })
+    .withMessage('用户名长度至少为 5')
+], async (req, res, next) => {
+  if (!isAdministrator(req)) {
+    return res.status(403).send({ error: '只有 administrator 账号能重置用户密码.' });
+  }
+
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(422).send({ errors: errors.array() });
+  }
+
+  const name = req.body.name;
+  const isSelf = req.user !== undefined && req.user.name === name;
+
+  try {
+    const password = generateRandomPassword();
+    await db.updateUser({
+      name,
+      password: await hashPassword(password)
+    });
+    res.set('Cache-Control', 'no-store');
+    res.send({
+      message: `用户 ${name} 的密码已重置.`,
+      password,
+      self: isSelf
     });
   } catch (err) {
     sendDbError(res, next, err);

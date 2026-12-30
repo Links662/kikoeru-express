@@ -74,7 +74,7 @@ const renderPage = () => `<!DOCTYPE html>
 <body>
   <form id="reset-form">
     <h1>重置管理员密码</h1>
-    <p class="hint">只在重置模式下可用。令牌是启动服务时打印在控制台里的那串随机字符；一次窗口只成功一次，重置完请重启服务（不要带 KIKOERU_PASSWORD_RESET）。其余账号请在重新登录后到后台用户管理里修改。</p>
+    <p class="hint">只在重置模式下可用。令牌是启动服务时打印在控制台里的那串随机字符；一次窗口只成功一次，重置完请重启服务（不要带 KIKOERU_PASSWORD_RESET）。其余账号请在重新登录后到后台用户管理里重置密码。</p>
     <label>用户名<input name="name" autocomplete="off" required minlength="5" /></label>
     <label>新密码<input name="newPassword" type="password" required minlength="5" /></label>
     <label>一次性令牌<input name="token" autocomplete="off" required /></label>
@@ -152,7 +152,7 @@ router.post('/reset', async (req, res) => {
       return res.status(404).send({ error: `用户 ${name} 不存在.` });
     }
     if (user.group !== 'administrator') {
-      return res.status(403).send({ error: '重置模式只能重置 administrator 账号，其余账号请在后台用户管理里修改.' });
+      return res.status(403).send({ error: '重置模式只能重置 administrator 账号，其余账号请在后台用户管理里重置密码.' });
     }
 
     await db.knex('t_user').where('name', '=', user.name).update({

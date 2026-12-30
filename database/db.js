@@ -894,6 +894,18 @@ const getUserState = name => knex('t_user')
   .first();
 
 /**
+ * 读取账号和密码哈希，只供“修改自己的密码”校验当前密码使用。
+ * 不要在响应、日志或 Socket 事件中输出返回的 password 字段。
+ * @param {String} name 用户名
+ * @param {Object} [database] 可选的 knex 实例
+ * @returns {Promise<Object|undefined>} { name, password, group, disabled }
+ */
+const getUserWithPassword = (name, database = knex) => database('t_user')
+  .select('name', 'password', 'group', 'disabled')
+  .where('name', '=', name)
+  .first();
+
+/**
  * 统计仍然启用的管理员数量
  * @param {Object} trx 可选的 knex 事务对象，默认走连接池
  */
@@ -1242,7 +1254,7 @@ const updateScanAutomationTrigger = (id, { status, triggeredAt }, database = kne
 );
 
 module.exports = {
-  knex, applyWorkFilters, applyWorkConditions, insertWorkMetadata, getWorkMetadata, removeWork,
+  knex, httpError, applyWorkFilters, applyWorkConditions, insertWorkMetadata, getWorkMetadata, removeWork,
   cleanupOrphanEntities,
   getWorksByConditions, getWorkConditionLabels,
   applyWorkMetadataUpdate, updateWorkMetadata, deferWorkRefresh,
@@ -1255,7 +1267,7 @@ module.exports = {
   getLabels, getLabelsPage, getMetadata, getFavourites, setFavourite,
   getRecentWorkIds,
   createUser, updateUser, deleteUser,
-  getUserState, setUserDisabled,
+  getUserState, getUserWithPassword, setUserDisabled,
   getWorksWithReviews, updateUserReview, deleteUserReview,
   insertHistory, getHistoryByWorkId, getHistoryGroupByWorkId,deleteHistoryByUserName,
   getScanAutomations, getScanAutomationById, createScanAutomation,

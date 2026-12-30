@@ -1,14 +1,17 @@
 // eslint-disable-next-line node/no-unpublished-require
 const chai = require('chai');
 const expect = chai.expect;
+const express = require('express');
 const knexFactory = require('knex');
 
 const {
   config,
+  runtimeDefaults,
   getRuntimeConfig,
   setRuntimeConfig
 } = require('../config');
 const { loadRuntimeSettings, saveRuntimeSettings } = require('../settings');
+const configRoutes = require('../routes/config');
 
 describe('SQLite runtime settings', function () {
   let knex;
@@ -55,10 +58,27 @@ describe('SQLite runtime settings', function () {
     await knex.destroy();
   });
 
+  it('keeps the five per-user settings out of global runtime settings', function () {
+    const removedKeys = [
+      'pageSize',
+      'listPageSize',
+      'recentCount',
+      'rewindSeekTime',
+      'forwardSeekTime'
+    ];
+
+    removedKeys.forEach((key) => {
+      expect(runtimeDefaults).to.not.have.property(key);
+      expect(config).to.not.have.property(key);
+    });
+  });
+
   it('loads runtime settings and ordered root folders from SQLite', async function () {
     await knex('t_app_setting').insert([
-      { key: 'pageSize', value: '36' },
-      { key: 'rewindSeekTime', value: '10' }
+      { key: 'expiresIn', value: '3600' },
+      { key: 'retry', value: '3' },
+      // 迁移前遗留的旧全站键不再进入运行时配置。
+      { key: 'pageSize', value: '36' }
     ]);
     const [firstId] = await knex('t_root_folder').insert({
       name: 'first', path: '/first', max_recursion_depth: 1
@@ -69,11 +89,11 @@ describe('SQLite runtime settings', function () {
 
     await loadRuntimeSettings(knex);
 
-    expect(config.pageSize).to.equal(36);
-    expect(config.rewindSeekTime).to.equal(10);
-    expect(config.forwardSeekTime).to.equal(30);
-    expect(config.expiresIn).to.equal(2592000);
+    expect(config.expiresIn).to.equal(3600);
+    expect(config.retry).to.equal(3);
+    expect(config.dlsiteTimeout).to.equal(10000);
     expect(config.tagLanguage).to.equal('zh-cn');
+    expect(config).to.not.have.property('pageSize');
     expect(config.rootFolders).to.deep.equal([
       { id: firstId, name: 'first', path: '/first', maxRecursionDepth: 1 },
       { id: secondId, name: 'second', path: '/second', maxRecursionDepth: 3 }
@@ -92,7 +112,6 @@ describe('SQLite runtime settings', function () {
     });
 
     await saveRuntimeSettings({
-      pageSize: 48,
       expiresIn: 3600,
       skipCleanup: true,
       tagLanguage: 'zh-tw',
@@ -106,17 +125,16 @@ describe('SQLite runtime settings', function () {
     const roots = await knex('t_root_folder').select();
     const works = await knex('t_work').select();
 
-    expect(config.pageSize).to.equal(48);
     expect(config.expiresIn).to.equal(3600);
     expect(config.skipCleanup).to.equal(true);
     expect(config.tagLanguage).to.equal('zh-tw');
     expect(config.rootFolders).to.deep.equal([
       { id: rootId, name: 'renamed', path: '/moved', maxRecursionDepth: 3 }
     ]);
-    expect(settingsByKey.pageSize).to.equal('48');
     expect(settingsByKey.expiresIn).to.equal('3600');
     expect(settingsByKey.skipCleanup).to.equal('true');
     expect(settingsByKey.tagLanguage).to.equal('"zh-tw"');
+    expect(settingsByKey).to.not.have.property('pageSize');
     expect(roots).to.have.length(1);
     expect(roots[0]).to.include({
       id: rootId,
@@ -147,9 +165,10 @@ describe('SQLite runtime settings', function () {
     await knex('t_tag_translation')
       .where({ id: 14, locale: 'zh-tw' })
       .update({ name: '新譯名' });
-    await saveRuntimeSettings({ tagLanguage: 'zh-tw', pageSize: 24 }, knex);
+    await saveRuntimeSettings({ tagLanguage: 'zh-tw', retry: 7 }, knex);
 
     expect(config.tagLanguage).to.equal('zh-tw');
+    expect(config.retry).to.equal(7);
     expect((await knex('t_tag').where('id', 14).first()).name).to.equal('情侶/戀人');
   });
 
@@ -162,6 +181,38 @@ describe('SQLite runtime settings', function () {
     } catch (err) {
       expect(err.message).to.include('no such table');
       expect(err.message).to.not.include('db-migrations');
+    }
+  });
+});
+
+describe('admin config route', function () {
+  it('does not expose the five per-user settings', async function () {
+    const previousAuth = config.auth;
+    config.auth = false;
+    const app = express();
+    app.use('/api/config', configRoutes);
+    const server = await new Promise((resolve) => {
+      const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${server.address().port}/api/config/admin`
+      );
+      const data = await response.json();
+
+      expect(response.status).to.equal(200);
+      expect(data.config).to.include({
+        tagLanguage: config.tagLanguage,
+        expiresIn: config.expiresIn
+      });
+      ['pageSize', 'listPageSize', 'recentCount', 'rewindSeekTime', 'forwardSeekTime']
+        .forEach((key) => {
+          expect(data.config).to.not.have.property(key);
+        });
+    } finally {
+      config.auth = previousAuth;
+      await new Promise(resolve => server.close(resolve));
     }
   });
 });

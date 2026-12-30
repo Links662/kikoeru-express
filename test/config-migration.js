@@ -50,9 +50,12 @@ describe('runtime settings migration', function () {
         't_root_folder'
       ]);
       expect(pageSize).to.deep.equal([{ value: '12' }]);
-      seededSettings.forEach((setting) => {
-        expect(setting.value).to.equal(JSON.stringify(runtimeDefaults[setting.key]));
-      });
+      // 历史迁移里的旧 seed 可保留；这里只比较当前 runtimeDefaults 仍存在的键。
+      seededSettings
+        .filter(setting => Object.prototype.hasOwnProperty.call(runtimeDefaults, setting.key))
+        .forEach((setting) => {
+          expect(setting.value).to.equal(JSON.stringify(runtimeDefaults[setting.key]));
+        });
       expect(foreignKeyErrors).to.deep.equal([]);
 
       await exec(database, `

@@ -1,7 +1,7 @@
 const { knex } = require('./db');
 const { runtimeDefaults } = require('../config');
 
-const dbVersion = '20261128';
+const dbVersion = '20261230';
 
 const createCoreTables = async () => {
   const exists = await knex.schema.hasTable('t_circle');
@@ -95,6 +95,13 @@ const createCoreTables = async () => {
       table.string('key').primary();
       table.text('value').notNullable();
       table.timestamp('updated_at').notNullable().defaultTo(knex.fn.now());
+    })
+    .createTable('t_user_setting', (table) => {
+      table.text('user_name').notNullable().references('name').inTable('t_user').onUpdate('CASCADE').onDelete('CASCADE');
+      table.text('key').notNullable();
+      table.text('value').notNullable();
+      table.text('updated_at').notNullable().defaultTo(knex.fn.now());
+      table.primary(['user_name', 'key']);
     })
     .createTable('t_scan_automation', (table) => {
       table.increments('id');

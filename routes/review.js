@@ -1,10 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const { query, body } = require('express-validator');
-const { config, getPageSize } = require('../config');
 const db = require('../database/db');
 const normalize = require('./utils/normalize');
 const { isValidRequest } = require('./utils/validate');
+const { getCurrentUsername, getUserSettings } = require('../userSettings');
 
 router.get('/',
   query('page').optional({nullable: true}).isInt(),
@@ -18,12 +18,14 @@ router.get('/',
     const currentPage = parseInt(req.query.page) || 1;
     const order = req.query.order || 'release';
     const sort = req.query.sort || 'desc';
-    const offset = (currentPage - 1) * getPageSize();
-    const username = config.auth ? req.user.name : 'admin';
+    const username = getCurrentUsername(req);
     const filter = req.query.filter;
-    
+
     try {
-      const { works, totalCount } = await db.getWorksWithReviews({ username: username, limit: getPageSize(), offset: offset, orderBy: order, sortOption: sort, filter });
+      const settings = await getUserSettings(username);
+      const pageSize = settings.pageSize;
+      const offset = (currentPage - 1) * pageSize;
+      const { works, totalCount } = await db.getWorksWithReviews({ username: username, limit: pageSize, offset: offset, orderBy: order, sortOption: sort, filter });
 
       normalize(works);
 
@@ -31,7 +33,7 @@ router.get('/',
         works,
         pagination: {
           currentPage,
-          pageSize: getPageSize(),
+          pageSize,
           totalCount
         }
       });
@@ -50,7 +52,7 @@ router.put('/',
   async (req, res) => {
     if(!isValidRequest(req, res)) return;
 
-    const username = config.auth ? req.user.name : 'admin';
+    const username = getCurrentUsername(req);
     const starOnly = req.query.starOnly !== 'false';
     const progressOnly = req.query.progressOnly === 'true';
     const record = await db.updateUserReview(
@@ -71,7 +73,7 @@ router.delete('/',
   async (req, res) => {
     if(!isValidRequest(req, res)) return;
 
-    const username = config.auth ? req.user.name : 'admin';
+    const username = getCurrentUsername(req);
     await db.deleteUserReview(username, req.query.work_id);
     res.send({message: '删除标记成功'});
 });

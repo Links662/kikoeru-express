@@ -4,7 +4,8 @@ const router = express.Router();
 const { param, query, body} = require('express-validator');
 const db = require('../database/db');
 const { getTrackList, toTree, coverFilePath, isUsableCoverFile } = require('../filesystem/utils');
-const { config, getPageSize, getListPageSize, findRootFolder } = require('../config');
+const { findRootFolder } = require('../config');
+const { getCurrentUsername, getUserSettings } = require('../userSettings');
 const normalize = require('./utils/normalize')
 const { isValidRequest } = require('./utils/validate');
 
@@ -179,11 +180,7 @@ router.get('/work/:id',
   (req, res, next) => {
     if(!isValidRequest(req, res)) return;
 
-    let username = 'admin';
-    if (config.auth) {
-      username = req.user.name;
-    }
-    db.getWorkMetadata(req.params.id, username)
+    db.getWorkMetadata(req.params.id, getCurrentUsername(req))
       .then(work => {
         // work is an Array of length 1
         normalize(work);
@@ -223,9 +220,11 @@ router.get('/works',
     const currentPage = parseInt(req.query.page) || 1;
     const order = req.query.order || 'release';
     const sort = req.query.sort || 'desc';
-    const offset = (currentPage - 1) * getPageSize();
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
-    const username = config.auth ? req.user.name : 'admin';
+    const username = getCurrentUsername(req);
+    const settings = await getUserSettings(username);
+    const pageSize = settings.pageSize;
+    const offset = (currentPage - 1) * pageSize;
     const filters = parseWorkFilters(req);
     const conditions = parseWorkConditions(req);
 
@@ -237,7 +236,7 @@ router.get('/works',
       // 随机排序 + 分页 hack（用 modulo 避免全表扫描）
       works = await baseQuery()
         .offset(offset)
-        .limit(getPageSize())
+        .limit(pageSize)
         .orderBy(db.knex.raw('id % ?', shuffleSeed));
     } else if (order === 'betterRandom') {
       // 随心听专用，不支持分页
@@ -248,7 +247,7 @@ router.get('/works',
       // 普通排序，带索引
       works = await baseQuery()
         .offset(offset)
-        .limit(getPageSize())
+        .limit(pageSize)
         .orderBy(order, sort)
         .orderBy([{ column: 'release', order: 'desc' }, { column: 'id', order: 'desc' }]);
     }
@@ -259,7 +258,7 @@ router.get('/works',
       works,
       pagination: {
         currentPage,
-        pageSize: getPageSize(),
+        pageSize,
         totalCount
       }
     });
@@ -312,7 +311,7 @@ router.put('/:fields/:id/favourite',
     }
 
     db.setFavourite({
-      username: config.auth ? req.user.name : 'admin',
+      username: getCurrentUsername(req),
       field: req.params.field,
       id: req.params.id,
       favourite: req.body.favourite
@@ -334,9 +333,10 @@ router.get('/:fields',
     if(!isValidRequest(req, res)) return;
 
     const field = req.params.field;
-    const username = config.auth ? req.user.name : 'admin';
+    const username = getCurrentUsername(req);
     const currentPage = parseInt(req.query.page) || 1;
-    const pageSize = getListPageSize();
+    const settings = await getUserSettings(username);
+    const pageSize = settings.listPageSize;
     const keyword = typeof req.query.keyword === 'string' ? req.query.keyword.trim() : '';
     const sortBy = req.query.sortBy || 'favourite';
     const sort = req.query.sort || 'desc';

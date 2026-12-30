@@ -4,6 +4,47 @@
 
 # 数据库版本变更记录
 
+## 20261230 - 用户设置
+
+迁移文件：`20261230_add_user_settings.sql`
+
+执行前提：数据库已执行完现有 `20261128` 系列迁移（`t_user` 和 `t_app_setting` 已存在）。这是当前最新的迁移，执行顺序在 `20261128` 系列之后。
+
+### 结构变更
+
+- 新增 `t_user_setting(user_name, key, value, updated_at)`，主键为 `(user_name, key)`。
+- `user_name` 外键指向 `t_user(name)`，`ON UPDATE CASCADE ON DELETE CASCADE`；删除用户时个人设置一并清理。
+- `value` 以 JSON 文本保存，与 `t_app_setting` 风格一致；`updated_at` 默认 `CURRENT_TIMESTAMP`。
+- 迁移把旧 `t_app_setting` 中 `pageSize`、`listPageSize`、`recentCount`、`rewindSeekTime`、`forwardSeekTime` 的当前值复制给每个现有用户，已有同名用户设置的行保留不覆盖（`INSERT OR IGNORE`）。
+- 复制完成后从 `t_app_setting` 删除这五个键；其他全局设置保持不变。
+- 迁移脚本可以重复执行：表已存在时跳过建表，旧键已删除时不会再次复制。
+- 新数据库基线的 `dbVersion` 更新为 `20261230`，并同步创建 `t_user_setting`。
+
+### 行为变化
+
+- 这五项不再作为全站配置，`config.js` 的 `runtimeDefaults` 和 `GET/PUT /api/config/admin` 都不再包含或写入它们。
+- 每名用户通过 `GET /api/credentials/settings` 读取、`PUT /api/credentials/settings` 保存自己的值；只能读写当前登录账号，请求体不能指定其他用户名。
+- 可选范围：`pageSize 1..100`、`listPageSize 1..200`、`recentCount 1..100`、`rewindSeekTime 1..60`、`forwardSeekTime 1..300`；超出范围、非整数、未知键和空更新返回 `422`。
+- 没有设置行的用户使用默认值：`pageSize=12`、`listPageSize=50`、`recentCount=20`、`rewindSeekTime=5`、`forwardSeekTime=30`。
+- 作品列表分页、社团/标签/声优列表分页、进度/评分列表分页、最近播放数量和播放器快进/快退秒数都改为按当前用户设置生效。
+- 迁移前已有用户会继承旧的全站值；迁移后新建的用户使用默认值。
+- 旧值由 SQL 原样复制；如果旧值超出当前用户设置范围或不是整数，`userSettings.js` 读取时会回退默认值（例如旧 `pageSize` 超过 100 时按 12 处理）。
+
+### 手动迁移步骤
+
+1. 停止 Kikoeru 服务并备份 `sqlite/db.sqlite3`。
+2. 对数据库执行 `20261230_add_user_settings.sql`（可重复执行）。例如 `sqlite3 -bail sqlite/db.sqlite3 < db-migrations/20261230_add_user_settings.sql`；`-bail` 可避免复制失败后仍继续删除旧全局键。
+3. 启动服务，确认 `t_user_setting` 已建立，`t_app_setting` 中已不存在这五个键。
+4. 分别用普通用户和管理员登录，确认个人设置可以保存，作品/列表分页和播放器快进快退按各自设置生效；管理员确认管理配置中不再出现这五项。
+
+### 验证
+
+- 执行 `PRAGMA foreign_key_check;`，结果应为空。
+- 执行 `PRAGMA foreign_key_list(t_user_setting);`，确认 `user_name` 指向 `t_user(name)`，`on_update` 和 `on_delete` 均为 `CASCADE`。
+- 执行 `PRAGMA table_info(t_user_setting);`，确认 `(user_name, key)` 为主键、`updated_at` 非空且默认 `CURRENT_TIMESTAMP`。
+- 确认迁移前 `t_app_setting` 中的五个键已删除，且迁移前每个用户都能读到对应的旧值（原本已有同名设置的用户保留原值）。
+- 确认迁移后新建的用户或缺少设置行的用户通过接口返回默认值。
+
 ## 20261128 - 扫描自动化
 
 迁移文件：`20261128_add_scan_automations.sql`

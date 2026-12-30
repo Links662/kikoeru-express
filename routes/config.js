@@ -6,10 +6,10 @@ const {
   config,
   bootstrapKeys,
   runtimeKeys,
-  setBootstrapConfig,
-  sharedConfigHandle
+  setBootstrapConfig
 } = require('../config');
 const { saveRuntimeSettings } = require('../settings');
+const { getCurrentUsername, getUserSettings } = require('../userSettings');
 
 const filterConfig = (_config, option = 'read') => {
   const currentConfig = config;
@@ -54,8 +54,19 @@ router.get('/admin', (req, res) => {
   res.send({ config: filterConfig(config, 'read') });
 });
 
-router.get('/shared', (req, res) => {
-  res.send({ sharedConfig: sharedConfigHandle.export() });
+// 播放器的快进/快退秒数属于个人设置：按当前账号读取，认证关闭时使用 admin 的设置。
+router.get('/shared', async (req, res, next) => {
+  try {
+    const settings = await getUserSettings(getCurrentUsername(req));
+    res.send({
+      sharedConfig: {
+        rewindSeekTime: settings.rewindSeekTime,
+        forwardSeekTime: settings.forwardSeekTime
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 module.exports = router;

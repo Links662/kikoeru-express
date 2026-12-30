@@ -11,6 +11,10 @@ const SCRYPT_MAX_MEM = 512 * 1024 * 1024;
 
 const HASH_PREFIX = '$scrypt$';
 
+// 去掉 0/O/o、1/l/I 等容易看错的字符，重置密码时人工抄写更不容易出错。
+const RANDOM_PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+const RANDOM_PASSWORD_LENGTH = 12;
+
 const formatParams = params => `n=${params.N},r=${params.r},p=${params.p}`;
 
 const derive = (plain, salt, params) => scryptAsync(plain, salt, SCRYPT_KEY_LENGTH, {
@@ -92,9 +96,23 @@ const fakeVerifyPassword = async (plain) => {
   await verifyPassword(plain, dummyHash);
 };
 
+/**
+ * 生成一个随机密码，只使用去掉了易混淆字符的字母数字集。
+ * 密码只应在重置响应中返回一次，不能写入日志。
+ * @returns {String} 12 位随机密码
+ */
+const generateRandomPassword = () => {
+  let password = '';
+  for (let i = 0; i < RANDOM_PASSWORD_LENGTH; i += 1) {
+    password += RANDOM_PASSWORD_ALPHABET[crypto.randomInt(RANDOM_PASSWORD_ALPHABET.length)];
+  }
+  return password;
+};
+
 module.exports = {
   hashPassword,
   verifyPassword,
   fakeVerifyPassword,
   isScryptHash,
+  generateRandomPassword,
 };

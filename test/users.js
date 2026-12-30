@@ -1,7 +1,7 @@
 // eslint-disable-next-line node/no-unpublished-require
 const expect = require('chai').expect;
 const createKnex = require('knex');
-const { updateUser } = require('../database/db');
+const { updateUser, getUserWithPassword } = require('../database/db');
 
 describe('user updates', function () {
   let database;
@@ -64,6 +64,17 @@ describe('user updates', function () {
     expect(result.passwordChanged).to.equal(true);
     expect(user.group).to.equal('administrator');
     expect(user.password).to.equal('new-hash');
+  });
+
+  it('reads the stored password hash for credential checks', async function () {
+    const user = await getUserWithPassword('listener', database);
+
+    expect(user).to.include({
+      name: 'listener',
+      password: 'hash-c',
+      group: 'user'
+    });
+    expect(await getUserWithPassword('missing-user', database)).to.equal(undefined);
   });
 
   it('keeps the built-in admin in the administrator group', async function () {

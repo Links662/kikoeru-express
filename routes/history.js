@@ -1,10 +1,10 @@
 const express = require('express');
 const router = express.Router();
-const { config } = require('../config');
 const db = require('../database/db');
 const { query, body } = require('express-validator');
 const { isValidRequest } = require('./utils/validate');
 const { emitToUser } = require('../state/userSockets');
+const { getCurrentUsername, getUserSettings } = require('../userSettings');
 
 const normalizeHistoryRecord = (history) => {
   if (!history) return history;
@@ -26,7 +26,7 @@ router.put('/',
   async (req, res) => {
     if (!isValidRequest(req, res)) return;
 
-    const username = config.auth ? req.user.name : 'admin';
+    const username = getCurrentUsername(req);
     const workId = parseInt(req.body.work_id);
     const fileIndex = parseInt(req.body.file_index);
 
@@ -44,9 +44,10 @@ router.put('/',
       await db.getHistoryByWorkId(username, workId, fileIndex)
     );
     if (history) {
+      const settings = await getUserSettings(username);
       emitToUser(username, 'HISTORY_UPDATED', {
         history,
-        limit: config.recentCount
+        limit: settings.recentCount
       });
     }
 
@@ -60,7 +61,7 @@ router.get('/getByWorkIdIndex',
   async (req, res) => {
     if (!isValidRequest(req, res)) return;
 
-    const username = config.auth ? req.user.name : 'admin';
+    const username = getCurrentUsername(req);
 
     const history = normalizeHistoryRecord(
       await db.getHistoryByWorkId(
@@ -77,10 +78,11 @@ router.get('/getByWorkIdIndex',
 router.get('/recent',
   async (req, res) => {
     if (!isValidRequest(req, res)) return;
-    const username = config.auth ? req.user.name : 'admin';
+    const username = getCurrentUsername(req);
+    const settings = await getUserSettings(username);
 
     const history = (
-      await db.getHistoryGroupByWorkId(username, config.recentCount)
+      await db.getHistoryGroupByWorkId(username, settings.recentCount)
     ).map(normalizeHistoryRecord);
 
     res.send(history);
@@ -90,7 +92,7 @@ router.get('/recent',
 router.delete('/recent',
   async (req, res) => {
     if (!isValidRequest(req, res)) return;
-    const username = config.auth ? req.user.name : 'admin';
+    const username = getCurrentUsername(req);
 
     await db.deleteHistoryByUserName(username);
     res.send({ message: '历史记录已清空' });

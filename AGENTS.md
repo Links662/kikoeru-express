@@ -33,7 +33,8 @@ npm test
 | `app.js` | HTTP/HTTPS、静态前端、全局错误处理、Socket 初始化 |
 | `api.js` | `/api` JWT 中间件、账户状态复核 |
 | `socket.js` | 管理员 Socket.IO 鉴权、扫描指令和事件广播 |
-| `config.js` | 默认配置、`config/config.json` 读写、公开配置 |
+| `config.js` | 默认配置、`config/config.json` 读写 |
+| `userSettings.js` | 按账号读取/保存内容与分页、播放器设置，解析当前请求用户名 |
 | `routes/` | HTTP 路由、参数校验、响应格式 |
 | `database/db.js` | 所有 Knex 查询、事务和 API 数据整理 |
 | `database/schema.js` | 新数据库基线表结构和 `staticMetadata` 视图 |
@@ -58,7 +59,7 @@ npm test
 
 ## 数据库与迁移（强制）
 
-- 数据库文件默认在 `sqlite/db.sqlite3`；表结构基线在 `database/schema.js`，当前 `dbVersion` 为 `20261128`。
+- 数据库文件默认在 `sqlite/db.sqlite3`；表结构基线在 `database/schema.js`，当前 `dbVersion` 为 `20261230`。
 - 修改数据库结构、字幕存储或字幕扫描行为前，必须阅读：
   1. `db-migrations/README.md`
   2. 相关 SQL 文件
@@ -75,6 +76,7 @@ npm test
 - `t_tag_translation(id, locale, name)` 保存多语言标签名称，主键为 `(id, locale)`。作品导入和刷新只维护 `t_tag`，不写翻译表；标签扫描在分类页同步后，会为完全缺失翻译的标签选择关联作品，抓取三种 locale 名称补齐缺失行。
 - `t_app_setting.tagLanguage` 是全站标签显示语言；全局语言变化或标签列表扫描完成后，只更新存在目标语言非空翻译的标签，其他 `t_tag.name` 保持不变。
 - 作品导入和刷新时请求 DLsite 的语言统一使用 `t_app_setting.tagLanguage`，不维护独立的抓取语言配置。
+- 个人设置保存在 `t_user_setting(user_name, key, value)`，`value` 为 JSON 文本，外键指向 `t_user(name)` 并级联删除。`pageSize`、`listPageSize`、`recentCount`、`rewindSeekTime`、`forwardSeekTime` 只按用户保存（`userSettings.js`），不再作为 `config.js` 的全局运行时配置；读取当前用户的规则是认证开启用 `req.user.name`、认证关闭用 `admin`。
 - 播放历史是 `(work_id, user_name)` 一条记录，`file_index` 表示最后播放的曲目；评论主键是 `(user_name, work_id)`；标签收藏等使用 `t_favourite`。
 
 ## 字幕规则（强制）
@@ -127,6 +129,7 @@ npm test
 - `jwtsecret` 不得通过管理配置接口返回或写入日志。
 - 密码重置模式仅由 `KIKOERU_PASSWORD_RESET=1` 开启，只提供一次性重置页面，不挂业务 API，不初始化 Socket。不要把该模式变成长期接口。
 - 管理员修改/删除/禁用账户后，继续使用 `state/userSockets.js` 主动断开对应 Socket。
+- 用户修改自己的密码只能通过 `PUT /api/credentials/password`（需要校验当前密码）；`PUT /api/credentials/user` 不再改密，管理员只能通过 `POST /api/credentials/user/reset-password` 把密码重置为随机字符串。密码变更不会吊销已签发的 JWT，前端在改密成功后主动结束会话。
 
 ## 配置与环境变量
 
