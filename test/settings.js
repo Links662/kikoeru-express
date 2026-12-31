@@ -8,10 +8,22 @@ const {
   config,
   runtimeDefaults,
   getRuntimeConfig,
+  getPageSize,
+  getListPageSize,
+  sharedConfigHandle,
   setRuntimeConfig
 } = require('../config');
 const { loadRuntimeSettings, saveRuntimeSettings } = require('../settings');
+const db = require('../database/db');
 const configRoutes = require('../routes/config');
+
+const GLOBAL_SETTING_KEYS = [
+  'pageSize',
+  'listPageSize',
+  'recentCount',
+  'rewindSeekTime',
+  'forwardSeekTime'
+];
 
 describe('SQLite runtime settings', function () {
   let knex;
@@ -58,27 +70,23 @@ describe('SQLite runtime settings', function () {
     await knex.destroy();
   });
 
-  it('keeps the five per-user settings out of global runtime settings', function () {
-    const removedKeys = [
-      'pageSize',
-      'listPageSize',
-      'recentCount',
-      'rewindSeekTime',
-      'forwardSeekTime'
-    ];
-
-    removedKeys.forEach((key) => {
-      expect(runtimeDefaults).to.not.have.property(key);
-      expect(config).to.not.have.property(key);
+  it('restores the five content and player settings as global runtime defaults', function () {
+    expect(runtimeDefaults).to.include({
+      pageSize: 12,
+      listPageSize: 50,
+      recentCount: 20,
+      rewindSeekTime: 5,
+      forwardSeekTime: 30
+    });
+    GLOBAL_SETTING_KEYS.forEach((key) => {
+      expect(config, key).to.have.property(key, runtimeDefaults[key]);
     });
   });
 
   it('loads runtime settings and ordered root folders from SQLite', async function () {
     await knex('t_app_setting').insert([
-      { key: 'expiresIn', value: '3600' },
-      { key: 'retry', value: '3' },
-      // 迁移前遗留的旧全站键不再进入运行时配置。
-      { key: 'pageSize', value: '36' }
+      { key: 'pageSize', value: '36' },
+      { key: 'rewindSeekTime', value: '10' }
     ]);
     const [firstId] = await knex('t_root_folder').insert({
       name: 'first', path: '/first', max_recursion_depth: 1
@@ -89,11 +97,17 @@ describe('SQLite runtime settings', function () {
 
     await loadRuntimeSettings(knex);
 
-    expect(config.expiresIn).to.equal(3600);
-    expect(config.retry).to.equal(3);
-    expect(config.dlsiteTimeout).to.equal(10000);
+    expect(config.pageSize).to.equal(36);
+    expect(config.rewindSeekTime).to.equal(10);
+    expect(config.forwardSeekTime).to.equal(30);
+    expect(config.expiresIn).to.equal(2592000);
     expect(config.tagLanguage).to.equal('zh-cn');
-    expect(config).to.not.have.property('pageSize');
+    expect(getPageSize()).to.equal(36);
+    expect(getListPageSize()).to.equal(50);
+    expect(sharedConfigHandle.export()).to.deep.equal({
+      rewindSeekTime: 10,
+      forwardSeekTime: 30
+    });
     expect(config.rootFolders).to.deep.equal([
       { id: firstId, name: 'first', path: '/first', maxRecursionDepth: 1 },
       { id: secondId, name: 'second', path: '/second', maxRecursionDepth: 3 }
@@ -112,6 +126,11 @@ describe('SQLite runtime settings', function () {
     });
 
     await saveRuntimeSettings({
+      pageSize: 48,
+      listPageSize: 80,
+      recentCount: 15,
+      rewindSeekTime: 10,
+      forwardSeekTime: 45,
       expiresIn: 3600,
       skipCleanup: true,
       tagLanguage: 'zh-tw',
@@ -125,16 +144,27 @@ describe('SQLite runtime settings', function () {
     const roots = await knex('t_root_folder').select();
     const works = await knex('t_work').select();
 
-    expect(config.expiresIn).to.equal(3600);
-    expect(config.skipCleanup).to.equal(true);
-    expect(config.tagLanguage).to.equal('zh-tw');
+    expect(config).to.include({
+      pageSize: 48,
+      listPageSize: 80,
+      recentCount: 15,
+      rewindSeekTime: 10,
+      forwardSeekTime: 45,
+      expiresIn: 3600,
+      skipCleanup: true,
+      tagLanguage: 'zh-tw'
+    });
     expect(config.rootFolders).to.deep.equal([
       { id: rootId, name: 'renamed', path: '/moved', maxRecursionDepth: 3 }
     ]);
+    expect(settingsByKey.pageSize).to.equal('48');
+    expect(settingsByKey.listPageSize).to.equal('80');
+    expect(settingsByKey.recentCount).to.equal('15');
+    expect(settingsByKey.rewindSeekTime).to.equal('10');
+    expect(settingsByKey.forwardSeekTime).to.equal('45');
     expect(settingsByKey.expiresIn).to.equal('3600');
     expect(settingsByKey.skipCleanup).to.equal('true');
     expect(settingsByKey.tagLanguage).to.equal('"zh-tw"');
-    expect(settingsByKey).to.not.have.property('pageSize');
     expect(roots).to.have.length(1);
     expect(roots[0]).to.include({
       id: rootId,
@@ -165,10 +195,10 @@ describe('SQLite runtime settings', function () {
     await knex('t_tag_translation')
       .where({ id: 14, locale: 'zh-tw' })
       .update({ name: '新譯名' });
-    await saveRuntimeSettings({ tagLanguage: 'zh-tw', retry: 7 }, knex);
+    await saveRuntimeSettings({ tagLanguage: 'zh-tw', pageSize: 24 }, knex);
 
     expect(config.tagLanguage).to.equal('zh-tw');
-    expect(config.retry).to.equal(7);
+    expect(config.pageSize).to.equal(24);
     expect((await knex('t_tag').where('id', 14).first()).name).to.equal('情侶/戀人');
   });
 
@@ -186,33 +216,159 @@ describe('SQLite runtime settings', function () {
 });
 
 describe('admin config route', function () {
-  it('does not expose the five per-user settings', async function () {
-    const previousAuth = config.auth;
+  let knex;
+  let server;
+  let baseUrl;
+  let originalRuntimeSettings;
+  let previousAuth;
+  let previousKnex;
+  let previousFreezeConfigFile;
+
+  const requestConfig = async (method, body) => {
+    const response = await fetch(`${baseUrl}/api/config/admin`, {
+      method,
+      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    let data;
+    try {
+      data = await response.json();
+    } catch (err) {
+      data = undefined;
+    }
+    return { status: response.status, data };
+  };
+
+  beforeEach(async function () {
+    originalRuntimeSettings = getRuntimeConfig();
+    previousAuth = config.auth;
+    previousKnex = db.knex;
+    previousFreezeConfigFile = process.env.FREEZE_CONFIG_FILE;
     config.auth = false;
+    process.env.FREEZE_CONFIG_FILE = '1';
+
+    knex = knexFactory({
+      client: 'sqlite3',
+      connection: { filename: ':memory:' },
+      useNullAsDefault: true
+    });
+    await knex.schema.createTable('t_app_setting', table => {
+      table.string('key').primary();
+      table.text('value').notNullable();
+      table.timestamp('updated_at').defaultTo(knex.fn.now());
+    });
+    db.knex = knex;
+
     const app = express();
+    app.use(express.json());
     app.use('/api/config', configRoutes);
-    const server = await new Promise((resolve) => {
+    server = await new Promise((resolve) => {
       const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
     });
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+  });
 
-    try {
-      const response = await fetch(
-        `http://127.0.0.1:${server.address().port}/api/config/admin`
-      );
-      const data = await response.json();
-
-      expect(response.status).to.equal(200);
-      expect(data.config).to.include({
-        tagLanguage: config.tagLanguage,
-        expiresIn: config.expiresIn
-      });
-      ['pageSize', 'listPageSize', 'recentCount', 'rewindSeekTime', 'forwardSeekTime']
-        .forEach((key) => {
-          expect(data.config).to.not.have.property(key);
-        });
-    } finally {
-      config.auth = previousAuth;
-      await new Promise(resolve => server.close(resolve));
+  afterEach(async function () {
+    setRuntimeConfig(originalRuntimeSettings);
+    config.auth = previousAuth;
+    db.knex = previousKnex;
+    if (previousFreezeConfigFile === undefined) {
+      delete process.env.FREEZE_CONFIG_FILE;
+    } else {
+      process.env.FREEZE_CONFIG_FILE = previousFreezeConfigFile;
     }
+    await new Promise(resolve => server.close(resolve));
+    await knex.destroy();
+  });
+
+  it('returns the five global settings from /api/config/admin', async function () {
+    const response = await requestConfig('GET');
+
+    expect(response.status).to.equal(200);
+    GLOBAL_SETTING_KEYS.forEach((key) => {
+      expect(response.data.config, key).to.have.property(key, runtimeDefaults[key]);
+    });
+  });
+
+  it('saves the five global settings through /api/config/admin', async function () {
+    const nextSettings = {
+      pageSize: 24,
+      listPageSize: 80,
+      recentCount: 15,
+      rewindSeekTime: 10,
+      forwardSeekTime: 45
+    };
+
+    const response = await requestConfig('PUT', { config: nextSettings });
+
+    expect(response.status).to.equal(200);
+    expect(config).to.include(nextSettings);
+    expect(response.data.config).to.include(nextSettings);
+    expect(getPageSize()).to.equal(24);
+    expect(getListPageSize()).to.equal(80);
+    expect(sharedConfigHandle.export()).to.deep.equal({
+      rewindSeekTime: 10,
+      forwardSeekTime: 45
+    });
+
+    const rows = await knex('t_app_setting')
+      .select('key', 'value')
+      .whereIn('key', GLOBAL_SETTING_KEYS)
+      .orderBy('key', 'asc');
+    expect(Object.fromEntries(rows.map(row => [row.key, row.value]))).to.deep.equal({
+      pageSize: '24',
+      listPageSize: '80',
+      recentCount: '15',
+      rewindSeekTime: '10',
+      forwardSeekTime: '45'
+    });
+  });
+
+  it('rejects out-of-range values without saving or changing the runtime config', async function () {
+    const before = getRuntimeConfig();
+    const invalidSettings = [
+      { pageSize: 0 },
+      { pageSize: 101 },
+      { listPageSize: 201 },
+      { recentCount: 101 },
+      { rewindSeekTime: 61 },
+      { forwardSeekTime: 301 },
+      { pageSize: 12.5 },
+      { pageSize: 'abc' },
+      { pageSize: null }
+    ];
+
+    for (const settings of invalidSettings) {
+      const response = await requestConfig('PUT', { config: settings });
+      expect(response.status, JSON.stringify(settings)).to.equal(422);
+    }
+
+    expect(await knex('t_app_setting').select()).to.have.length(0);
+    expect(getRuntimeConfig()).to.deep.equal(before);
+  });
+
+  it('accepts the lower and upper bounds of the five global settings', async function () {
+    const lower = {
+      pageSize: 1,
+      listPageSize: 1,
+      recentCount: 1,
+      rewindSeekTime: 1,
+      forwardSeekTime: 1
+    };
+    const upper = {
+      pageSize: 100,
+      listPageSize: 200,
+      recentCount: 100,
+      rewindSeekTime: 60,
+      forwardSeekTime: 300
+    };
+
+    const lowerResponse = await requestConfig('PUT', { config: lower });
+    expect(lowerResponse.status).to.equal(200);
+    expect(config).to.include(lower);
+
+    const upperResponse = await requestConfig('PUT', { config: upper });
+    expect(upperResponse.status).to.equal(200);
+    expect(config).to.include(upper);
   });
 });

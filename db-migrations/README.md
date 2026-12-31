@@ -4,11 +4,45 @@
 
 # 数据库版本变更记录
 
+## 20261231 - 删除遗留个人设置表（结构变更）
+
+迁移文件：`20261231_drop_user_settings.sql`
+
+`dbVersion` 从 `20261230` 升级为 `20261231`；新数据库基线（`database/schema.js`）不再创建 `t_user_setting`。应用代码已不再读写该表。旧的 `20261230_add_user_settings.sql` 只作为历史迁移保留；如果从更早版本依次升级，最终由本脚本删除该表。
+
+**写入位置：** 五个参数 `pageSize`、`listPageSize`、`recentCount`、`rewindSeekTime`、`forwardSeekTime` 是 SQLite 运行时配置，保存在数据库表 `t_app_setting`，不是 `config/config.json`。本脚本只删除遗留表，不修改 `config/config.json`。
+
+### 结构变更
+
+- 删除 `t_user_setting` 表。该表此前保存按账号的内容/分页、播放器参数；当前功能已回到全局设置，不再需要它。
+- 不迁移 `t_user_setting` 中的旧个人值；脚本只执行 `DROP TABLE IF EXISTS t_user_setting`。需要保留某个账号旧值时，应在执行前自行备份，或先写回 `t_app_setting`，再执行本脚本。
+- 如果此前执行过 `20261230_add_user_settings.sql`，五个全局键当时已被删除；删除旧表后，启动时若 `t_app_setting` 中仍没有这五个键，就使用 `config.js` 的默认值 `12 / 50 / 20 / 5 / 30`。管理员可在「全局设置」里重新配置。
+
+### 迁移步骤
+
+1. 停服并备份 `sqlite/db.sqlite3`。
+2. 执行迁移脚本：
+
+```bash
+sqlite3 -bail data/sqlite/db.sqlite3 < kikoeru-express/db-migrations/20261231_drop_user_settings.sql
+```
+
+3. 启动服务，在管理后台确认「全局设置」五项和页面分页正常。
+
+脚本使用 `DROP TABLE IF EXISTS`，可重复执行；未创建过 `t_user_setting` 的数据库也可以安全执行。
+
+### 验证
+
+- 执行 `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 't_user_setting';`，结果应为空。
+- 确认 `t_app_setting` 中的 `tagLanguage` 等其它全局配置仍在；五个参数可以在管理后台读取、保存。
+- 以不同账号登录，确认作品/分类分页、最近播放数量和播放器快进/快退秒数一致。
+- 执行 `PRAGMA foreign_key_check;`，结果应为空。
+
 ## 20261230 - 用户设置
 
 迁移文件：`20261230_add_user_settings.sql`
 
-执行前提：数据库已执行完现有 `20261128` 系列迁移（`t_user` 和 `t_app_setting` 已存在）。这是当前最新的迁移，执行顺序在 `20261128` 系列之后。
+执行前提：数据库已执行完现有 `20261128` 系列迁移（`t_user` 和 `t_app_setting` 已存在）。这是 20261230 时的迁移，执行顺序在 `20261128` 系列之后；其行为已被顶部的 20261231 说明取代。
 
 ### 结构变更
 

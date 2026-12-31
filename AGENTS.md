@@ -33,8 +33,8 @@ npm test
 | `app.js` | HTTP/HTTPS、静态前端、全局错误处理、Socket 初始化 |
 | `api.js` | `/api` JWT 中间件、账户状态复核 |
 | `socket.js` | 管理员 Socket.IO 鉴权、扫描指令和事件广播 |
-| `config.js` | 默认配置、`config/config.json` 读写 |
-| `userSettings.js` | 按账号读取/保存内容与分页、播放器设置，解析当前请求用户名 |
+| `config.js` | 默认配置、`config/config.json` 读写；五个全局内容/播放器参数及读取辅助 |
+| `auth/` | JWT 签发与校验；`utils.js` 的 `getCurrentUsername(req)` 解析当前请求用户名 |
 | `routes/` | HTTP 路由、参数校验、响应格式 |
 | `database/db.js` | 所有 Knex 查询、事务和 API 数据整理 |
 | `database/schema.js` | 新数据库基线表结构和 `staticMetadata` 视图 |
@@ -59,7 +59,7 @@ npm test
 
 ## 数据库与迁移（强制）
 
-- 数据库文件默认在 `sqlite/db.sqlite3`；表结构基线在 `database/schema.js`，当前 `dbVersion` 为 `20261230`。
+- 数据库文件默认在 `sqlite/db.sqlite3`；表结构基线在 `database/schema.js`，当前 `dbVersion` 为 `20261231`。
 - 修改数据库结构、字幕存储或字幕扫描行为前，必须阅读：
   1. `db-migrations/README.md`
   2. 相关 SQL 文件
@@ -76,7 +76,7 @@ npm test
 - `t_tag_translation(id, locale, name)` 保存多语言标签名称，主键为 `(id, locale)`。作品导入和刷新只维护 `t_tag`，不写翻译表；标签扫描在分类页同步后，会为完全缺失翻译的标签选择关联作品，抓取三种 locale 名称补齐缺失行。
 - `t_app_setting.tagLanguage` 是全站标签显示语言；全局语言变化或标签列表扫描完成后，只更新存在目标语言非空翻译的标签，其他 `t_tag.name` 保持不变。
 - 作品导入和刷新时请求 DLsite 的语言统一使用 `t_app_setting.tagLanguage`，不维护独立的抓取语言配置。
-- 个人设置保存在 `t_user_setting(user_name, key, value)`，`value` 为 JSON 文本，外键指向 `t_user(name)` 并级联删除。`pageSize`、`listPageSize`、`recentCount`、`rewindSeekTime`、`forwardSeekTime` 只按用户保存（`userSettings.js`），不再作为 `config.js` 的全局运行时配置；读取当前用户的规则是认证开启用 `req.user.name`、认证关闭用 `admin`。
+- 旧个人参数表 `t_user_setting` 由 `db-migrations/20261231_drop_user_settings.sql` 删除；新库基线不再创建该表，`20261230_add_user_settings.sql` 仅作为历史迁移保留。删除脚本不迁移旧个人值，需要旧值应在执行前自行备份或写回全局。`pageSize`、`listPageSize`、`recentCount`、`rewindSeekTime`、`forwardSeekTime` 是 `config.js` 的全局运行时配置（`runtimeDefaults` 默认值 12/50/20/5/30，保存在 `t_app_setting`），所有账号共用同一组值。读取当前用户名的规则是认证开启用 `req.user.name`、认证关闭用 `admin`，只用于密码、收藏、历史、评论等按用户隔离的数据。
 - 播放历史是 `(work_id, user_name)` 一条记录，`file_index` 表示最后播放的曲目；评论主键是 `(user_name, work_id)`；标签收藏等使用 `t_favourite`。
 
 ## 字幕规则（强制）
@@ -130,6 +130,7 @@ npm test
 - 密码重置模式仅由 `KIKOERU_PASSWORD_RESET=1` 开启，只提供一次性重置页面，不挂业务 API，不初始化 Socket。不要把该模式变成长期接口。
 - 管理员修改/删除/禁用账户后，继续使用 `state/userSockets.js` 主动断开对应 Socket。
 - 用户修改自己的密码只能通过 `PUT /api/credentials/password`（需要校验当前密码）；`PUT /api/credentials/user` 不再改密，管理员只能通过 `POST /api/credentials/user/reset-password` 把密码重置为随机字符串。密码变更不会吊销已签发的 JWT，前端在改密成功后主动结束会话。
+- 个人设置入口只剩「修改密码」（前端头像菜单中的弹窗）；`GET/PUT /api/credentials/settings` 已移除。内容与分页、播放器快进/快退秒数改由全局设置接口管理，不再按账号保存。
 
 ## 配置与环境变量
 
@@ -139,6 +140,7 @@ npm test
 - `NODE_ENV=production` 或 `config.production=true` 会强制开启认证。
 - `NODE_ENV=development` 会额外提供 `VoiceWork` 静态目录，仅用于开发。
 - 修改监听方式、认证、数据库或封面路径等启动配置后需要重启服务。
+- `pageSize`、`listPageSize`、`recentCount`、`rewindSeekTime`、`forwardSeekTime` 是全局运行时配置：`GET/PUT /api/config/admin` 返回并保存它们（服务端校验范围分别为 1..100、1..200、1..100、1..60、1..300，越界返回 422），`GET /api/config/shared` 返回全局的 `rewindSeekTime` 与 `forwardSeekTime`；路由通过 `getPageSize()`、`getListPageSize()`、`sharedConfigHandle` 或 `config` 读取，不能改回按用户读取。
 
 ## 编码约定
 

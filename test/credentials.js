@@ -2,25 +2,15 @@
 const chai = require('chai');
 const expect = chai.expect;
 const express = require('express');
-const knexFactory = require('knex');
 
 const { config } = require('../config');
 const db = require('../database/db');
 const credentialsRoutes = require('../routes/credentials');
-const configRoutes = require('../routes/config');
 const {
   hashPassword,
   verifyPassword,
   generateRandomPassword
 } = require('../auth/password');
-
-const DEFAULT_SETTINGS = {
-  pageSize: 12,
-  listPageSize: 50,
-  recentCount: 20,
-  rewindSeekTime: 5,
-  forwardSeekTime: 30
-};
 
 const encodeUser = user => encodeURIComponent(JSON.stringify(user));
 
@@ -30,7 +20,6 @@ describe('credential routes', function () {
   let server;
   let baseUrl;
   let originalAuth;
-  let originalKnex;
   let originalUpdateUser;
   let originalGetUserWithPassword;
   let storedHash;
@@ -52,38 +41,6 @@ describe('credential routes', function () {
       data = undefined;
     }
     return { status: response.status, data };
-  };
-
-  const createSettingsDatabase = async () => {
-    const database = knexFactory({
-      client: 'sqlite3',
-      connection: { filename: ':memory:' },
-      useNullAsDefault: true
-    });
-
-    await database.schema
-      .createTable('t_user', table => {
-        table.string('name').primary();
-        table.string('password').notNullable();
-        table.string('group').notNullable();
-        table.integer('disabled').notNullable().defaultTo(0);
-      })
-      .createTable('t_user_setting', table => {
-        table.string('user_name').notNullable().references('name').inTable('t_user')
-          .onUpdate('CASCADE').onDelete('CASCADE');
-        table.string('key').notNullable();
-        table.text('value').notNullable();
-        table.timestamp('updated_at').notNullable().defaultTo(database.fn.now());
-        table.primary(['user_name', 'key']);
-      });
-
-    await database('t_user').insert([
-      { name: 'admin', password: 'hash-admin', group: 'administrator', disabled: 0 },
-      { name: 'alice', password: 'hash-alice', group: 'user', disabled: 0 },
-      { name: 'bob', password: 'hash-bob', group: 'user', disabled: 0 }
-    ]);
-
-    return database;
   };
 
   const stubGetUser = ({ name = 'alice', group = 'user', passwordHash = storedHash } = {}) => {
@@ -111,7 +68,6 @@ describe('credential routes', function () {
 
   before(async function () {
     originalAuth = config.auth;
-    originalKnex = db.knex;
     originalUpdateUser = db.updateUser;
     originalGetUserWithPassword = db.getUserWithPassword;
     storedHash = await hashPassword('old-password');
@@ -132,7 +88,6 @@ describe('credential routes', function () {
       return next();
     });
     app.use('/api/credentials', credentialsRoutes);
-    app.use('/api/config', configRoutes);
 
     server = await new Promise((resolve) => {
       const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
@@ -142,7 +97,6 @@ describe('credential routes', function () {
 
   after(async function () {
     config.auth = originalAuth;
-    db.knex = originalKnex;
     db.updateUser = originalUpdateUser;
     db.getUserWithPassword = originalGetUserWithPassword;
     await new Promise(resolve => server.close(resolve));
@@ -150,149 +104,22 @@ describe('credential routes', function () {
 
   afterEach(function () {
     config.auth = true;
-    db.knex = originalKnex;
     db.updateUser = originalUpdateUser;
     db.getUserWithPassword = originalGetUserWithPassword;
   });
 
-  describe('personal settings', function () {
-    it('saves only the current user settings and returns merged defaults', async function () {
-      const database = await createSettingsDatabase();
-      db.knex = database;
-      try {
-        const alice = { name: 'alice', group: 'user' };
-        const put = await request('PUT', '/api/credentials/settings', {
-          user: alice,
-          // 请求体里的 username 不能把设置写到别人名下。
-          body: { username: 'bob', settings: { pageSize: '24', recentCount: 10 } }
-        });
+  describe('removed personal settings endpoints', function () {
+    it('no longer exposes GET/PUT /api/credentials/settings', async function () {
+      const alice = { name: 'alice', group: 'user' };
 
-        expect(put.status).to.equal(200);
-        expect(put.data).to.deep.equal({
-          message: '设置已保存.',
-          settings: { ...DEFAULT_SETTINGS, pageSize: 24, recentCount: 10 }
-        });
+      const get = await request('GET', '/api/credentials/settings', { user: alice });
+      expect(get.status).to.equal(404);
 
-        const rows = await database('t_user_setting')
-          .select('user_name', 'key', 'value')
-          .orderBy('key', 'asc');
-        expect(rows).to.deep.equal([
-          { user_name: 'alice', key: 'pageSize', value: '24' },
-          { user_name: 'alice', key: 'recentCount', value: '10' }
-        ]);
-
-        const aliceGet = await request('GET', '/api/credentials/settings', { user: alice });
-        expect(aliceGet.status).to.equal(200);
-        expect(aliceGet.data).to.deep.equal({ settings: put.data.settings });
-
-        const bobGet = await request('GET', '/api/credentials/settings', {
-          user: { name: 'bob', group: 'user' }
-        });
-        expect(bobGet.status).to.equal(200);
-        expect(bobGet.data).to.deep.equal({ settings: DEFAULT_SETTINGS });
-      } finally {
-        db.knex = originalKnex;
-        await database.destroy();
-      }
-    });
-
-    it('rejects empty, unknown and invalid settings with 422 without writing', async function () {
-      const database = await createSettingsDatabase();
-      db.knex = database;
-      try {
-        const alice = { name: 'alice', group: 'user' };
-        const invalidBodies = [
-          {},
-          { settings: null },
-          { settings: [] },
-          { settings: {} },
-          { settings: { unknown: 1 } },
-          { settings: { pageSize: 0 } },
-          { settings: { pageSize: 101 } },
-          { settings: { listPageSize: 201 } },
-          { settings: { recentCount: 101 } },
-          { settings: { rewindSeekTime: 61 } },
-          { settings: { forwardSeekTime: 301 } },
-          { settings: { pageSize: 12.5 } },
-          { settings: { pageSize: 'abc' } }
-        ];
-
-        for (const body of invalidBodies) {
-          const response = await request('PUT', '/api/credentials/settings', { user: alice, body });
-          expect(response.status, JSON.stringify(body)).to.equal(422);
-        }
-
-        expect(await database('t_user_setting').select()).to.have.length(0);
-      } finally {
-        db.knex = originalKnex;
-        await database.destroy();
-      }
-    });
-
-    it('uses the admin settings when authentication is disabled', async function () {
-      const database = await createSettingsDatabase();
-      db.knex = database;
-      const previousAuth = config.auth;
-      config.auth = false;
-      try {
-        const put = await request('PUT', '/api/credentials/settings', {
-          body: { settings: { rewindSeekTime: 20 } }
-        });
-        expect(put.status).to.equal(200);
-        expect(put.data.settings.rewindSeekTime).to.equal(20);
-
-        expect(await database('t_user_setting').select('user_name', 'key', 'value'))
-          .to.deep.equal([{ user_name: 'admin', key: 'rewindSeekTime', value: '20' }]);
-
-        const get = await request('GET', '/api/credentials/settings');
-        expect(get.status).to.equal(200);
-        expect(get.data.settings).to.deep.equal({ ...DEFAULT_SETTINGS, rewindSeekTime: 20 });
-      } finally {
-        config.auth = previousAuth;
-        db.knex = originalKnex;
-        await database.destroy();
-      }
-    });
-
-    it('returns each user player settings from /api/config/shared', async function () {
-      const database = await createSettingsDatabase();
-      db.knex = database;
-      const previousAuth = config.auth;
-      try {
-        await database('t_user_setting').insert([
-          { user_name: 'alice', key: 'rewindSeekTime', value: '10' },
-          { user_name: 'alice', key: 'forwardSeekTime', value: '40' },
-          { user_name: 'bob', key: 'rewindSeekTime', value: '7' },
-          { user_name: 'admin', key: 'forwardSeekTime', value: '90' }
-        ]);
-
-        const alice = await request('GET', '/api/config/shared', {
-          user: { name: 'alice', group: 'user' }
-        });
-        expect(alice.status).to.equal(200);
-        expect(alice.data).to.deep.equal({
-          sharedConfig: { rewindSeekTime: 10, forwardSeekTime: 40 }
-        });
-
-        const bob = await request('GET', '/api/config/shared', {
-          user: { name: 'bob', group: 'user' }
-        });
-        expect(bob.data).to.deep.equal({
-          sharedConfig: { rewindSeekTime: 7, forwardSeekTime: 30 }
-        });
-
-        // 认证关闭时读取 admin 的播放器设置。
-        config.auth = false;
-        const anonymous = await request('GET', '/api/config/shared');
-        expect(anonymous.status).to.equal(200);
-        expect(anonymous.data).to.deep.equal({
-          sharedConfig: { rewindSeekTime: 5, forwardSeekTime: 90 }
-        });
-      } finally {
-        config.auth = previousAuth;
-        db.knex = originalKnex;
-        await database.destroy();
-      }
+      const put = await request('PUT', '/api/credentials/settings', {
+        user: alice,
+        body: { settings: { pageSize: 24 } }
+      });
+      expect(put.status).to.equal(404);
     });
   });
 

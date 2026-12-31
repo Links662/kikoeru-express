@@ -1,10 +1,11 @@
 const express = require('express');
 const router = express.Router();
 const { query, body } = require('express-validator');
+const { getPageSize } = require('../config');
 const db = require('../database/db');
 const normalize = require('./utils/normalize');
 const { isValidRequest } = require('./utils/validate');
-const { getCurrentUsername, getUserSettings } = require('../userSettings');
+const { getCurrentUsername } = require('../auth/utils');
 
 router.get('/',
   query('page').optional({nullable: true}).isInt(),
@@ -18,14 +19,12 @@ router.get('/',
     const currentPage = parseInt(req.query.page) || 1;
     const order = req.query.order || 'release';
     const sort = req.query.sort || 'desc';
+    const offset = (currentPage - 1) * getPageSize();
     const username = getCurrentUsername(req);
     const filter = req.query.filter;
 
     try {
-      const settings = await getUserSettings(username);
-      const pageSize = settings.pageSize;
-      const offset = (currentPage - 1) * pageSize;
-      const { works, totalCount } = await db.getWorksWithReviews({ username: username, limit: pageSize, offset: offset, orderBy: order, sortOption: sort, filter });
+      const { works, totalCount } = await db.getWorksWithReviews({ username: username, limit: getPageSize(), offset: offset, orderBy: order, sortOption: sort, filter });
 
       normalize(works);
 
@@ -33,7 +32,7 @@ router.get('/',
         works,
         pagination: {
           currentPage,
-          pageSize,
+          pageSize: getPageSize(),
           totalCount
         }
       });

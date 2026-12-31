@@ -42,6 +42,11 @@ const runtimeDefaults = {
   rootFolders: [],
   maxParallelism: 16,
   expiresIn: 2592000,
+  pageSize: 12,
+  listPageSize: 50,
+  recentCount: 20,
+  rewindSeekTime: 5,
+  forwardSeekTime: 30,
   tagLanguage: 'zh-cn',
   retry: 5,
   dlsiteTimeout: 10000,
@@ -189,6 +194,25 @@ const setRuntimeConfig = (newConfig) => {
 
 const getRuntimeConfig = () => pick(config, runtimeKeys);
 
+class publicConfig {
+  get rewindSeekTime() {
+    return config.rewindSeekTime;
+  }
+
+  get forwardSeekTime() {
+    return config.forwardSeekTime;
+  }
+
+  export() {
+    return {
+      rewindSeekTime: this.rewindSeekTime,
+      forwardSeekTime: this.forwardSeekTime
+    };
+  }
+}
+
+const sharedConfigHandle = new publicConfig();
+
 if (!fs.existsSync(configPath)) {
   if (!fs.existsSync(configFolderDir)) {
     fs.mkdirSync(configFolderDir, { recursive: true });
@@ -196,6 +220,14 @@ if (!fs.existsSync(configPath)) {
   initConfig();
 } else {
   readConfig();
+}
+
+function getPageSize() {
+  return config.pageSize || runtimeDefaults.pageSize;
+}
+
+function getListPageSize() {
+  return config.listPageSize || runtimeDefaults.listPageSize;
 }
 
 module.exports = {
@@ -209,5 +241,8 @@ module.exports = {
   findRootFolder,
   setBootstrapConfig,
   setRuntimeConfig,
-  getRuntimeConfig
+  getRuntimeConfig,
+  sharedConfigHandle,
+  getPageSize,
+  getListPageSize
 };

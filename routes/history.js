@@ -1,10 +1,11 @@
 const express = require('express');
 const router = express.Router();
+const { config } = require('../config');
 const db = require('../database/db');
 const { query, body } = require('express-validator');
 const { isValidRequest } = require('./utils/validate');
 const { emitToUser } = require('../state/userSockets');
-const { getCurrentUsername, getUserSettings } = require('../userSettings');
+const { getCurrentUsername } = require('../auth/utils');
 
 const normalizeHistoryRecord = (history) => {
   if (!history) return history;
@@ -44,10 +45,9 @@ router.put('/',
       await db.getHistoryByWorkId(username, workId, fileIndex)
     );
     if (history) {
-      const settings = await getUserSettings(username);
       emitToUser(username, 'HISTORY_UPDATED', {
         history,
-        limit: settings.recentCount
+        limit: config.recentCount
       });
     }
 
@@ -79,10 +79,9 @@ router.get('/recent',
   async (req, res) => {
     if (!isValidRequest(req, res)) return;
     const username = getCurrentUsername(req);
-    const settings = await getUserSettings(username);
 
     const history = (
-      await db.getHistoryGroupByWorkId(username, settings.recentCount)
+      await db.getHistoryGroupByWorkId(username, config.recentCount)
     ).map(normalizeHistoryRecord);
 
     res.send(history);

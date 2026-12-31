@@ -5,13 +5,7 @@ const { hashPassword, verifyPassword, generateRandomPassword } = require('../aut
 const { config } = require('../config');
 const db = require('../database/db');
 const { closeUserSockets } = require('../state/userSockets');
-const {
-  USER_SETTING_KEYS,
-  USER_SETTING_RANGES,
-  getCurrentUsername,
-  getUserSettings,
-  saveUserSettings
-} = require('../userSettings');
+const { getCurrentUsername } = require('../auth/utils');
 
 const USER_GROUPS = ['user', 'administrator'];
 
@@ -25,56 +19,6 @@ const sendDbError = (res, next, err) => {
 };
 
 const toBoolean = value => value === true || value === 'true' || value === 1 || value === '1';
-
-// 个人设置请求体的校验：settings 必须是只包含已知键的非空对象，
-// 每个已知键再单独校验整数范围并用 toInt 归一化。
-const settingsValidators = [
-  body('settings')
-    .custom(value => {
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-        throw new Error('settings 必须为对象.');
-      }
-      const keys = Object.keys(value);
-      if (keys.length === 0) {
-        throw new Error('settings 至少需要包含一个设置项.');
-      }
-      const unknownKeys = keys.filter(key => !USER_SETTING_KEYS.includes(key));
-      if (unknownKeys.length > 0) {
-        throw new Error(`未知的设置项: ${unknownKeys.join(', ')}.`);
-      }
-      return true;
-    }),
-  ...USER_SETTING_KEYS.map(key => body(`settings.${key}`)
-    .optional()
-    .isInt({ min: USER_SETTING_RANGES[key].min, max: USER_SETTING_RANGES[key].max })
-    .withMessage(`${key} 必须为 ${USER_SETTING_RANGES[key].min} 到 ${USER_SETTING_RANGES[key].max} 之间的整数.`)
-    .toInt())
-];
-
-// 读取当前登录用户自己的设置；管理员和普通用户都可以使用。
-router.get('/settings', async (req, res, next) => {
-  try {
-    const settings = await getUserSettings(getCurrentUsername(req));
-    res.send({ settings });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// 只保存当前登录用户自己的设置；请求体里即使带了用户名也不会被采用。
-router.put('/settings', settingsValidators, async (req, res, next) => {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    return res.status(422).send({ errors: errors.array() });
-  }
-
-  try {
-    const settings = await saveUserSettings(getCurrentUsername(req), req.body.settings);
-    res.send({ message: '设置已保存.', settings });
-  } catch (err) {
-    sendDbError(res, next, err);
-  }
-});
 
 // 修改自己的密码：先校验当前密码，再写入新密码的哈希；不需要管理员权限。
 router.put('/password', [

@@ -6,10 +6,27 @@ const {
   config,
   bootstrapKeys,
   runtimeKeys,
-  setBootstrapConfig
+  setBootstrapConfig,
+  sharedConfigHandle
 } = require('../config');
 const { saveRuntimeSettings } = require('../settings');
-const { getCurrentUsername, getUserSettings } = require('../userSettings');
+
+// 五个全局参数沿用原个人设置的整数范围，由服务端再校验一次，避免越界值进入分页或播放器。
+const runtimeSettingRanges = {
+  pageSize: { min: 1, max: 100 },
+  listPageSize: { min: 1, max: 200 },
+  recentCount: { min: 1, max: 100 },
+  rewindSeekTime: { min: 1, max: 60 },
+  forwardSeekTime: { min: 1, max: 300 }
+};
+
+const runtimeSettingValidators = Object.entries(runtimeSettingRanges).map(([key, { min, max }]) => (
+  body(`config.${key}`)
+    .optional()
+    .isInt({ min, max })
+    .withMessage(`${key} 必须为 ${min} 到 ${max} 之间的整数.`)
+    .toInt()
+));
 
 const filterConfig = (_config, option = 'read') => {
   const currentConfig = config;
@@ -26,7 +43,8 @@ const filterConfig = (_config, option = 'read') => {
 }
 
 router.put('/admin', [
-  body('config').isObject().withMessage('config must be an object')
+  body('config').isObject().withMessage('config must be an object'),
+  ...runtimeSettingValidators
 ], async (req, res) => {
   if (config.auth && (!req.user || req.user.group !== 'administrator')) {
     return res.status(403).send({ error: '只有 administrator 账号能修改配置文件.' });
@@ -54,19 +72,9 @@ router.get('/admin', (req, res) => {
   res.send({ config: filterConfig(config, 'read') });
 });
 
-// 播放器的快进/快退秒数属于个人设置：按当前账号读取，认证关闭时使用 admin 的设置。
-router.get('/shared', async (req, res, next) => {
-  try {
-    const settings = await getUserSettings(getCurrentUsername(req));
-    res.send({
-      sharedConfig: {
-        rewindSeekTime: settings.rewindSeekTime,
-        forwardSeekTime: settings.forwardSeekTime
-      }
-    });
-  } catch (err) {
-    next(err);
-  }
+// 播放器快进/快退秒数属于全局配置，所有账号读取同一组值。
+router.get('/shared', (req, res) => {
+  res.send({ sharedConfig: sharedConfigHandle.export() });
 });
 
 module.exports = router;
