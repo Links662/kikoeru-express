@@ -83,103 +83,32 @@ describe('label list pagination', function () {
     await knex.destroy();
   });
 
+  const page = options => getLabelsPage({
+    database: knex, username: 'alice', field: 'circle', sortBy: 'favourite',
+    sort: 'desc', page: 1, pageSize: 2, ...options
+  });
+
   it('paginates circles with favourites first', async function () {
-    const firstPage = await getLabelsPage({
-      field: 'circle',
-      username: 'alice',
-      sortBy: 'favourite',
-      sort: 'desc',
-      page: 1,
-      pageSize: 2,
-      database: knex
-    });
-
-    expect(firstPage.totalCount).to.equal(3);
-    expect(firstPage.currentPage).to.equal(1);
-    expect(firstPage.items.map(item => ({
-      name: item.name,
-      favourite: item.favourite,
-      count: item.count
-    }))).to.deep.equal([
-      { name: 'Beta', favourite: 1, count: 1 },
-      { name: 'Alpha', favourite: 0, count: 2 }
-    ]);
-
-    const secondPage = await getLabelsPage({
-      field: 'circle',
-      username: 'alice',
-      sortBy: 'favourite',
-      sort: 'desc',
-      page: 2,
-      pageSize: 2,
-      database: knex
-    });
-    expect(secondPage.items.map(item => item.name)).to.deep.equal(['Gamma']);
+    const first = await page();
+    expect(first).to.include({ totalCount: 3, currentPage: 1 });
+    expect(first.items.map(({ name, favourite, count }) => [name, favourite, count]))
+      .to.deep.equal([['Beta', 1, 1], ['Alpha', 0, 2]]);
+    const second = await page({ page: 2 });
+    expect(second.items.map(item => item.name)).to.deep.equal(['Gamma']);
   });
 
   it('sorts by work count on the server', async function () {
-    const page = await getLabelsPage({
-      field: 'circle',
-      username: 'alice',
-      sortBy: 'count',
-      sort: 'desc',
-      page: 1,
-      pageSize: 10,
-      database: knex
-    });
-
-    expect(page.items.map(item => ({
-      name: item.name,
-      count: item.count
-    }))).to.deep.equal([
-      { name: 'Alpha', count: 2 },
-      { name: 'Beta', count: 1 },
-      { name: 'Gamma', count: 1 }
-    ]);
+    const result = await page({ sortBy: 'count', pageSize: 10 });
+    expect(result.items.map(({ name, count }) => [name, count]))
+      .to.deep.equal([['Alpha', 2], ['Beta', 1], ['Gamma', 1]]);
   });
 
-  it('searches tags and VAs on the server', async function () {
-    const tags = await getLabelsPage({
-      field: 'tag',
-      username: 'alice',
-      keyword: '睡',
-      sortBy: 'name',
-      sort: 'asc',
-      page: 1,
-      pageSize: 10,
-      database: knex
-    });
-    const vas = await getLabelsPage({
-      field: 'va',
-      username: 'alice',
-      keyword: 'bob',
-      sortBy: 'name',
-      sort: 'asc',
-      page: 1,
-      pageSize: 10,
-      database: knex
-    });
-
-    expect(tags.totalCount).to.equal(1);
-    expect(tags.items.map(item => item.name)).to.deep.equal(['睡眠']);
-    expect(vas.totalCount).to.equal(1);
-    expect(vas.items.map(item => item.name)).to.deep.equal(['Bob']);
-  });
-
-  it('searches and sorts tags using the current t_tag names', async function () {
+  it('searches current tag and VA names', async function () {
     await knex('t_tag').where('id', 1).update({ name: '動作' });
-    const tags = await getLabelsPage({
-      field: 'tag',
-      username: 'alice',
-      keyword: '動作',
-      sortBy: 'name',
-      sort: 'asc',
-      page: 1,
-      pageSize: 10,
-      database: knex
-    });
-
-    expect(tags.totalCount).to.equal(1);
-    expect(tags.items[0]).to.include({ id: 1, name: '動作' });
+    for (const [field, keyword, id, name] of [['tag', '動', 1, '動作'], ['va', 'bob', 2, 'Bob']]) {
+      const result = await page({ field, keyword, sortBy: 'name', sort: 'asc' });
+      expect(result.totalCount, field).to.equal(1);
+      expect(result.items[0], field).to.include({ id, name });
+    }
   });
 });

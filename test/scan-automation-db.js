@@ -1,6 +1,7 @@
 // eslint-disable-next-line node/no-unpublished-require
 const chai = require('chai');
 const expect = chai.expect;
+const assert = require('node:assert/strict');
 const createKnex = require('knex');
 const {
   createScanAutomation,
@@ -38,17 +39,9 @@ describe('scan automation persistence', function () {
   });
 
   it('creates, updates, triggers and deletes an automation', async function () {
-    const created = await createScanAutomation({
-      type: 'tags',
-      cronExpression: '0 3 * * *',
-      enabled: true
-    }, database);
-
-    expect(created).to.include({
-      type: 'tags',
-      cronExpression: '0 3 * * *',
-      enabled: true
-    });
+    const input = { type: 'tags', cronExpression: '0 3 * * *', enabled: true };
+    const created = await createScanAutomation(input, database);
+    expect(created).to.include(input);
 
     const updated = await updateScanAutomation(created.id, {
       cronExpression: '30 4 * * 0'
@@ -75,13 +68,6 @@ describe('scan automation persistence', function () {
     };
     await createScanAutomation(automation, database);
 
-    let error;
-    try {
-      await createScanAutomation(automation, database);
-    } catch (err) {
-      error = err;
-    }
-    expect(error).to.be.an('error');
-    expect(error.code).to.equal('SQLITE_CONSTRAINT');
+    await assert.rejects(createScanAutomation(automation, database), { code: 'SQLITE_CONSTRAINT' });
   });
 });

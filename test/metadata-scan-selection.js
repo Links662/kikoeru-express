@@ -27,52 +27,34 @@ const all = (database, sql) => new Promise((resolve, reject) => {
 });
 
 describe('metadata scan selection rules', function () {
-  let database;
   const now = 2_000_000_000_000;
 
-  beforeEach(async function () {
-    database = knexFactory({
+  it('orders never-updated and stale works before applying the batch limit', async function () {
+    const database = knexFactory({
       client: 'sqlite3',
       connection: { filename: ':memory:' },
       useNullAsDefault: true
     });
 
-    await database.schema.createTable('t_work', table => {
-      table.increments('id').primary();
-      table.timestamp('update_time');
-    });
-    await database('t_work').insert([
-      { id: 1, update_time: null },
-      { id: 2, update_time: sqliteTime(now - 9 * DAY) },
-      { id: 3, update_time: sqliteTime(now - 2 * DAY) },
-      { id: 4, update_time: sqliteTime(now - 20 * DAY) },
-      { id: 5, update_time: sqliteTime(now - 7 * DAY) },
-      { id: 6, update_time: '2099-01-01 00:00:00' }
-    ]);
-  });
-
-  afterEach(async function () {
-    await database.destroy();
-  });
-
-  it('selects never-updated works first, then the oldest stale works up to the batch limit', async function () {
-    const works = await getWorksDueForMetadataScan({
-      batchSize: 3,
-      staleDays: 7,
-      now
-    }, database);
-
-    expect(works.map(work => work.id)).to.deep.equal([1, 4, 2]);
-  });
-
-  it('does not select works updated within the configured interval', async function () {
-    const works = await getWorksDueForMetadataScan({
-      batchSize: 10,
-      staleDays: 7,
-      now
-    }, database);
-
-    expect(works.map(work => work.id)).to.deep.equal([1, 4, 2, 5]);
+    try {
+      await database.schema.createTable('t_work', table => {
+        table.increments('id').primary();
+        table.timestamp('update_time');
+      });
+      await database('t_work').insert([
+        { id: 1, update_time: null },
+        { id: 2, update_time: sqliteTime(now - 9 * DAY) },
+        { id: 3, update_time: sqliteTime(now - 2 * DAY) },
+        { id: 4, update_time: sqliteTime(now - 20 * DAY) },
+        { id: 5, update_time: sqliteTime(now - 7 * DAY) },
+        { id: 6, update_time: '2099-01-01 00:00:00' }
+      ]);
+      const select = batchSize => getWorksDueForMetadataScan({ batchSize, staleDays: 7, now }, database);
+      expect((await select(10)).map(work => work.id)).to.deep.equal([1, 4, 2, 5]);
+      expect((await select(3)).map(work => work.id)).to.deep.equal([1, 4, 2]);
+    } finally {
+      await database.destroy();
+    }
   });
 
   it('adds and backfills update_time through the manual migration', async function () {

@@ -28,24 +28,14 @@ describe('scan automation cron', function () {
     const expression = normalizeCronExpression(' 0   3 *  * * ');
 
     expect(expression).to.equal('0 3 * * *');
-    expect(getNextRun(expression, {
-      from: new Date('2026-11-28T00:00:00.000Z'),
-      timezone: 'Asia/Shanghai'
-    })).to.equal('2026-11-28T19:00:00.000Z');
+    const timezone = 'Asia/Shanghai';
+    const next = getNextRun(expression, { from: new Date('2026-11-28T00:00:00.000Z'), timezone });
+    expect(next).to.equal('2026-11-28T19:00:00.000Z');
+    expect(formatDateTime(next, timezone)).to.include('03:00:00');
   });
 
-  it('formats execution times using the backend timezone', function () {
-    expect(formatDateTime(
-      '2026-11-28T19:00:00.000Z',
-      'Asia/Shanghai'
-    )).to.include('03:00:00');
-  });
-
-  it('requires exactly five cron fields', function () {
+  it('rejects extra fields and out-of-range minutes', function () {
     expect(() => parseCron('* * * * * *')).to.throw('Cron 表达式必须为五段');
-  });
-
-  it('rejects unsupported cron syntax', function () {
     expect(() => parseCron('61 * * * *')).to.throw('Cron 表达式无效');
   });
 });

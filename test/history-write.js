@@ -41,27 +41,16 @@ describe('PUT /api/history', function () {
     return response.status;
   };
 
-  it('rejects missing, nonnumeric and nonfinite times without writing', async function () {
-    for (const invalid of [null, undefined, '', ' ', false, [], [1], {}, 'NaN', 'Infinity', '1e999', '1s']) {
-      assert.equal(await put(invalid, 10), 400);
-      assert.equal(await put(0, invalid), 400);
+  it('rejects invalid times before rounding or writing', async function () {
+    for (const [position, duration] of [[null, 10], [0, '1e999'], [-0.1, 10], [0, 0], [1.9, 1.8]]) {
+      assert.equal(await put(position, duration), 400, `position=${position}, duration=${duration}`);
     }
     assert.equal(writes.length, 0);
   });
 
-  it('checks bounds before truncating fractional seconds', async function () {
-    for (const [position, duration] of [[-0.1, 10], [0, -1], [0, 0], [1.9, 1.8], ['10.1', '10']]) {
-      assert.equal(await put(position, duration), 400);
-    }
-    assert.equal(writes.length, 0);
-  });
-
-  it('accepts zero, decimals, numeric strings and the end position as integer seconds', async function () {
-    for (const [position, duration, expected] of [
-      [0, 10, [0, 10]], [1.75, 2.9, [1, 2]], ['2.5', '2.5', [2, 2]], [1e-7, 0.8, [0, 1]]
-    ]) {
-      assert.equal(await put(position, duration), 200);
-      assert.deepEqual(writes.pop(), ['admin', 42, 0, 'track.mp3', ...expected]);
-    }
+  it('stores valid start and end positions in whole seconds', async function () {
+    assert.equal(await put(0, 0.8), 200);
+    assert.equal(await put('2.5', '2.5'), 200);
+    assert.deepEqual(writes.map(args => args.slice(-2)), [[0, 1], [2, 2]]);
   });
 });

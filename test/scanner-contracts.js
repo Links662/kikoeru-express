@@ -11,23 +11,12 @@ const {
 } = require('../filesystem/scanner/contracts');
 
 describe('scanner contracts', function () {
-  it('validates work operation plans', function () {
-    expect(parseWorkOperationPlan(
-      WORK_OPERATION_PLANS.libraryRefresh
-    )).to.deep.equal(WORK_OPERATION_PLANS.libraryRefresh);
-    expect(parseWorkOperationPlan(
-      WORK_OPERATION_PLANS.libraryNew
-    )).to.deep.equal(WORK_OPERATION_PLANS.libraryNew);
-  });
-
-  it('rejects unknown operations and modes', function () {
-    expect(() => parseWorkOperationPlan({
-      subtitle: 'extract'
-    })).to.throw(TypeError, '不支持模式');
-    expect(() => parseWorkOperationPlan({
-      metadata: 'refresh',
-      unexpected: true
-    })).to.throw(TypeError, '未知字段');
+  it('allows the supported plans but rejects unknown operations and modes', function () {
+    for (const plan of [WORK_OPERATION_PLANS.libraryRefresh, WORK_OPERATION_PLANS.libraryNew]) {
+      expect(parseWorkOperationPlan(plan)).to.deep.equal(plan);
+    }
+    expect(() => parseWorkOperationPlan({ subtitle: 'extract' })).to.throw(TypeError, '不支持模式');
+    expect(() => parseWorkOperationPlan({ metadata: 'refresh', unexpected: true })).to.throw(TypeError, '未知字段');
   });
 
   it('classifies operation outcomes', function () {
@@ -39,101 +28,27 @@ describe('scanner contracts', function () {
       .to.throw(TypeError, '未知的操作结果');
   });
 
-  it('validates and freezes one shared stage result shape', function () {
-    const metadata = createScanStageResult('metadata', {
-      succeeded: 2,
-      skipped: 1,
-      failed: 0,
-      pending: 0
-    });
+  const counts = { succeeded: 1, skipped: 0, failed: 0, pending: 0 };
+  const stage = (name, values = {}) => createScanStageResult(name, { ...counts, ...values });
 
-    expect(metadata).to.deep.equal({
-      stage: 'metadata',
-      succeeded: 2,
-      skipped: 1,
-      failed: 0,
-      pending: 0
-    });
+  it('freezes stage results and validates summaries by scan kind', function () {
+    const metadata = stage('metadata', { succeeded: 2, skipped: 1 });
+    expect(metadata).to.deep.equal({ stage: 'metadata', succeeded: 2, skipped: 1, failed: 0, pending: 0 });
     expect(Object.isFrozen(metadata)).to.equal(true);
-
     const online = createScanTaskSummary([
-      metadata,
-      createScanStageResult('subtitle', {
-        succeeded: 1,
-        skipped: 0,
-        failed: 0,
-        pending: 0
-      }),
-      createScanStageResult('cover', {
-        succeeded: 0,
-        skipped: 1,
-        failed: 0,
-        pending: 0
-      })
+      metadata, stage('subtitle'), stage('cover', { succeeded: 0, skipped: 1 })
     ]);
     expect(online.stages[1].succeeded).to.equal(1);
     expect(online.stages[2].skipped).to.equal(1);
     expect(Object.isFrozen(online.stages)).to.equal(true);
-  });
-
-  it('rejects incomplete or malformed results', function () {
-    expect(() => createScanStageResult('scan', {
-      succeeded: -1,
-      skipped: 0,
-      failed: 0,
-      pending: 0
-    })).to.throw(TypeError, '必须是非负整数');
-    expect(() => createScanStageResult('scan', {
-      succeeded: 1,
-      skipped: 0,
-      failed: 0,
-      pending: 0,
-      unexpected: true
-    })).to.throw(TypeError, '未知字段');
-  });
-
-  it('validates that a summary matches the scan kind', function () {
-    const summary = createScanTaskSummary([
-      createScanStageResult('metadata', {
-        succeeded: 1,
-        skipped: 0,
-        failed: 0,
-        pending: 0
-      }),
-      createScanStageResult('subtitle', {
-        succeeded: 1,
-        skipped: 0,
-        failed: 0,
-        pending: 0
-      }),
-      createScanStageResult('cover', {
-        succeeded: 1,
-        skipped: 0,
-        failed: 0,
-        pending: 0
-      })
-    ]);
-
-    expect(assertScanTaskSummary('update', summary)).to.deep.equal(summary);
-    expect(() => assertScanTaskSummary('scan', summary)).to.throw(
-      TypeError,
-      '必须返回 1 个阶段结果'
-    );
-
-    const tags = createScanTaskSummary([
-      createScanStageResult('tags', {
-        succeeded: 1,
-        skipped: 0,
-        failed: 0,
-        pending: 0
-      }),
-      createScanStageResult('tagTranslations', {
-        succeeded: 2,
-        skipped: 1,
-        failed: 0,
-        pending: 0
-      })
-    ]);
+    expect(assertScanTaskSummary('update', online)).to.deep.equal(online);
+    expect(() => assertScanTaskSummary('scan', online)).to.throw(TypeError, '必须返回 1 个阶段结果');
+    const tags = createScanTaskSummary([stage('tags'), stage('tagTranslations', { succeeded: 2, skipped: 1 })]);
     expect(assertScanTaskSummary('tags', tags)).to.deep.equal(tags);
+  });
+
+  it('rejects invalid counters and extra fields', function () {
+    expect(() => stage('scan', { succeeded: -1 })).to.throw(TypeError, '必须是非负整数');
+    expect(() => stage('scan', { unexpected: true })).to.throw(TypeError, '未知字段');
   });
 });

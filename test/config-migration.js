@@ -1,153 +1,68 @@
 // eslint-disable-next-line node/no-unpublished-require
-const chai = require('chai');
-const expect = chai.expect;
+const { expect } = require('chai');
 const fs = require('fs');
 const path = require('path');
 const sqlite3 = require('sqlite3');
 const { runtimeDefaults } = require('../config');
 
-const migrationPath = path.join(
-  __dirname,
-  '../db-migrations/20261125_split_runtime_config_to_sqlite.sql'
-);
-const rootFolderIdMigrationPath = path.join(
-  __dirname,
-  '../db-migrations/20261125_add_work_root_folder_id.sql'
-);
-
-const exec = (database, sql) => new Promise((resolve, reject) => {
-  database.exec(sql, err => err ? reject(err) : resolve());
-});
-
-const all = (database, sql) => new Promise((resolve, reject) => {
-  database.all(sql, (err, rows) => err ? reject(err) : resolve(rows));
-});
+const { promisify } = require('node:util');
+const migration = name => fs.readFileSync(path.join(__dirname, '../db-migrations', name), 'utf8');
 
 describe('runtime settings migration', function () {
-  it('creates settings tables and seeds defaults', async function () {
-    const database = new sqlite3.Database(':memory:');
-    const sql = fs.readFileSync(migrationPath, 'utf8');
+  let database, exec, all;
+  const settingsSql = migration('20261125_split_runtime_config_to_sqlite.sql');
 
-    try {
-      await exec(database, sql);
-
-      const tables = await all(
-        database,
-        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
-      );
-      const pageSize = await all(
-        database,
-        "SELECT value FROM t_app_setting WHERE key = 'pageSize'"
-      );
-      const seededSettings = await all(
-        database,
-        'SELECT key, value FROM t_app_setting ORDER BY key'
-      );
-      const foreignKeyErrors = await all(database, 'PRAGMA foreign_key_check');
-
-      expect(tables.map(row => row.name)).to.include.members([
-        't_app_setting',
-        't_root_folder'
-      ]);
-      expect(pageSize).to.deep.equal([{ value: '12' }]);
-      // 历史迁移里的旧 seed 可保留；这里只比较当前 runtimeDefaults 仍存在的键。
-      seededSettings
-        .filter(setting => Object.prototype.hasOwnProperty.call(runtimeDefaults, setting.key))
-        .forEach((setting) => {
-          expect(setting.value).to.equal(JSON.stringify(runtimeDefaults[setting.key]));
-        });
-      expect(foreignKeyErrors).to.deep.equal([]);
-
-      await exec(database, `
-        INSERT INTO t_app_setting (key, value) VALUES
-          ('checkUpdate', 'true'),
-          ('offloadMedia', 'true'),
-          ('httpsEnabled', 'true');
-      `);
-      await exec(database, sql);
-      const removedSettings = await all(
-        database,
-        "SELECT key FROM t_app_setting WHERE key IN ('checkUpdate', 'offloadMedia', 'httpsEnabled')"
-      );
-      expect(removedSettings).to.deep.equal([]);
-    } finally {
-      await new Promise(resolve => database.close(resolve));
-    }
+  beforeEach(async function () {
+    database = new sqlite3.Database(':memory:');
+    exec = promisify(database.exec.bind(database));
+    all = promisify(database.all.bind(database));
+    await exec(settingsSql);
   });
 
-  it('adds and backfills the work root folder foreign key', async function () {
-    const database = new sqlite3.Database(':memory:');
+  afterEach(() => promisify(database.close.bind(database))());
 
-    try {
-      await exec(database, `
-        CREATE TABLE t_circle (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          name TEXT NOT NULL
-        );
-        CREATE TABLE t_tag (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          name TEXT NOT NULL
-        );
-        CREATE TABLE t_va (
-          id TEXT PRIMARY KEY,
-          name TEXT NOT NULL
-        );
-        CREATE TABLE t_work (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          root_folder TEXT NOT NULL,
-          dir TEXT NOT NULL,
-          title TEXT NOT NULL,
-          circle_id INTEGER NOT NULL,
-          nsfw INTEGER NOT NULL DEFAULT 1,
-          subtitle INTEGER NOT NULL DEFAULT 0,
-          release TEXT,
-          dl_count INTEGER,
-          price INTEGER,
-          review_count INTEGER,
-          rate_count INTEGER,
-          rate_average_2dp REAL,
-          rate_count_detail TEXT,
-          rank TEXT,
-          insert_time DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE r_tag_work (
-          tag_id INTEGER,
-          work_id INTEGER
-        );
-        CREATE TABLE r_va_work (
-          va_id TEXT,
-          work_id INTEGER
-        );
-      `);
-      await exec(database, fs.readFileSync(migrationPath, 'utf8'));
-      await exec(database, `
-        INSERT INTO t_circle (id, name) VALUES (1, 'circle');
-        INSERT INTO t_root_folder (name, path, max_recursion_depth)
-        VALUES ('media', '/media', 2);
-        INSERT INTO t_work (root_folder, dir, title, circle_id)
-        VALUES ('media', 'RJ123456', 'title', 1);
-      `);
-      await exec(database, fs.readFileSync(rootFolderIdMigrationPath, 'utf8'));
-
-      const columns = await all(database, 'PRAGMA table_info(t_work)');
-      const foreignKeys = await all(database, 'PRAGMA foreign_key_list(t_work)');
-      const works = await all(database, 'SELECT root_folder_id FROM t_work');
-      const foreignKeyErrors = await all(database, 'PRAGMA foreign_key_check');
-
-      expect(columns.map(column => column.name)).to.include('root_folder_id');
-      expect(columns.map(column => column.name)).to.not.include('root_folder');
-      expect(foreignKeys.find(key => key.from === 'root_folder_id')).to.deep.include({
-        table: 't_root_folder',
-        from: 'root_folder_id',
-        to: 'id',
-        on_update: 'CASCADE',
-        on_delete: 'RESTRICT',
-        match: 'NONE'
-      });
-      expect(works[0].root_folder_id).to.equal(1);
-      expect(foreignKeyErrors).to.deep.equal([]);
-    } finally {
-      await new Promise(resolve => database.close(resolve));
+  it('seeds defaults and removes obsolete settings on rerun', async function () {
+    const tables = await all("SELECT name FROM sqlite_master WHERE type = 'table'");
+    expect(tables.map(row => row.name)).to.include.members(['t_app_setting', 't_root_folder']);
+    const rows = await all('SELECT key, value FROM t_app_setting');
+    expect(rows).to.deep.include({ key: 'pageSize', value: '12' });
+    for (const { key, value } of rows) {
+      if (Object.hasOwn(runtimeDefaults, key)) expect(value, key).to.equal(JSON.stringify(runtimeDefaults[key]));
     }
+    await exec(`INSERT INTO t_app_setting (key, value) VALUES
+      ('checkUpdate', 'true'), ('offloadMedia', 'true'), ('httpsEnabled', 'true');`);
+    await exec(settingsSql);
+    expect(await all("SELECT key FROM t_app_setting WHERE key IN ('checkUpdate', 'offloadMedia', 'httpsEnabled')")).to.be.empty;
+    expect(await all('PRAGMA foreign_key_check')).to.be.empty;
+  });
+
+  it('backfills work roots, preserves the metadata view and enforces the foreign key', async function () {
+    await exec(`
+      CREATE TABLE t_circle (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE t_tag (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE t_va (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE r_tag_work (tag_id INTEGER, work_id INTEGER);
+      CREATE TABLE r_va_work (va_id TEXT, work_id INTEGER);
+      CREATE TABLE t_work (
+        id INTEGER PRIMARY KEY, root_folder TEXT NOT NULL, dir TEXT NOT NULL, title TEXT NOT NULL,
+        circle_id INTEGER NOT NULL, nsfw INTEGER NOT NULL DEFAULT 1, subtitle INTEGER NOT NULL DEFAULT 0,
+        release TEXT, dl_count INTEGER, price INTEGER, review_count INTEGER, rate_count INTEGER,
+        rate_average_2dp REAL, rate_count_detail TEXT, rank TEXT, insert_time DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO t_circle (id, name) VALUES (1, 'circle');
+      INSERT INTO t_root_folder (name, path, max_recursion_depth) VALUES ('media', '/media', 2);
+      INSERT INTO t_work (root_folder, dir, title, circle_id) VALUES ('media', 'RJ123456', 'title', 1);
+    `);
+    await exec(migration('20261125_add_work_root_folder_id.sql'));
+    const columns = await all('PRAGMA table_info(t_work)');
+    expect(columns.map(column => column.name)).not.to.include('root_folder');
+    const foreignKeys = await all('PRAGMA foreign_key_list(t_work)');
+    expect(foreignKeys.find(key => key.from === 'root_folder_id')).to.deep.include({
+      table: 't_root_folder', from: 'root_folder_id', to: 'id',
+      on_update: 'CASCADE', on_delete: 'RESTRICT', match: 'NONE'
+    });
+    expect(await all('SELECT root_folder_id FROM t_work')).to.deep.equal([{ root_folder_id: 1 }]);
+    expect(await all('SELECT circle_name, subtitle FROM staticMetadata')).to.deep.equal([{ circle_name: 'circle', subtitle: 0 }]);
+    expect(await all('PRAGMA foreign_key_check')).to.be.empty;
   });
 });

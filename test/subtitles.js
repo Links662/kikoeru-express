@@ -5,26 +5,11 @@ const expect = chai.expect;
 const { hasLrc } = require('../filesystem/utils');
 
 describe('subtitle detection', function () {
-  it('marks a work as subtitled when it contains any lrc file', function () {
-    expect(hasLrc([
-      { title: '01.mp3', subtitle: 'disc1', ext: '.mp3' },
-      { title: '01.lrc', subtitle: 'disc1', ext: '.lrc' }
-    ])).to.equal(true);
-  });
-
-  it('matches lrc extensions case-insensitively', function () {
-    expect(hasLrc([
-      { title: '01.mp3', subtitle: null, ext: '.mp3' },
-      { title: '01.LRC', subtitle: null, ext: '.LRC' }
-    ])).to.equal(true);
-  });
-
-  it('does not treat other text formats as subtitles', function () {
-    expect(hasLrc([
-      { title: '01.mp3', subtitle: null, ext: '.mp3' },
-      { title: '01.srt', subtitle: null, ext: '.srt' },
-      { title: '01.ass', subtitle: null, ext: '.ass' }
-    ])).to.equal(false);
+  it('recognizes only LRC files, regardless of case', function () {
+    const tracks = [{ ext: '.mp3' }, { ext: '.srt' }, { ext: '.ass' }];
+    expect(hasLrc(tracks)).to.equal(false);
+    expect(hasLrc([...tracks, { ext: '.LRC' }])).to.equal(true);
+    expect(hasLrc([{ ext: '.lrc' }])).to.equal(true);
   });
 
   it('returns false when the track list is empty or invalid', function () {

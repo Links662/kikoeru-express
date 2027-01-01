@@ -1,6 +1,7 @@
 // eslint-disable-next-line node/no-unpublished-require
 const chai = require('chai');
 const expect = chai.expect;
+const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -36,19 +37,10 @@ describe('scan log files', function () {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('creates a sortable filename from the log date', function () {
-    const filename = createScanLogFilename({
-      date: new Date(2026, 11, 1, 13, 25, 9)
-    });
-
-    expect(filename).to.equal('20261201.log');
-  });
-
   it('writes main logs and work logs to one text file', async function () {
-    const scanDir = tempDir;
-    const filename = '20261201.log';
-    const filePath = path.join(scanDir, filename);
-    const writer = createScanLogWriter(filePath);
+    const filename = createScanLogFilename({ date: new Date(2026, 11, 1, 13, 25) });
+    expect(filename).to.equal('20261201.log');
+    const writer = createScanLogWriter(path.join(tempDir, filename));
     const reporter = createProgressReporter({
       send: () => {},
       output: {
@@ -87,37 +79,18 @@ describe('scan log files', function () {
   });
 
   it('appends multiple operations from the same day to one file', async function () {
-    const firstFilename = createScanLogFilename({
-      date: new Date(2026, 11, 1, 8, 0, 0)
-    });
-    const secondFilename = createScanLogFilename({
-      date: new Date(2026, 11, 1, 17, 30, 0)
-    });
-    expect(firstFilename).to.equal(secondFilename);
-
-    const filePath = path.join(tempDir, firstFilename);
-    const firstWriter = createScanLogWriter(filePath);
-    firstWriter.write('first operation\n');
-    await firstWriter.close();
-
-    const secondWriter = createScanLogWriter(filePath);
-    secondWriter.write('second operation\n');
-    await secondWriter.close();
-
-    const content = await readScanLog(firstFilename);
+    for (const [hour, message] of [[8, 'first operation'], [17, 'second operation']]) {
+      const filename = createScanLogFilename({ date: new Date(2026, 11, 1, hour) });
+      const writer = createScanLogWriter(path.join(tempDir, filename));
+      writer.write(`${message}\n`);
+      await writer.close();
+    }
+    const content = await readScanLog('20261201.log');
     expect(content).to.equal('first operation\nsecond operation\n');
     expect(await listScanLogs()).to.have.length(1);
   });
 
   it('rejects filenames that are not scan log files', async function () {
-    let error;
-    try {
-      await readScanLog('../config.json');
-    } catch (err) {
-      error = err;
-    }
-
-    expect(error).to.be.an('error');
-    expect(error.status).to.equal(400);
+    await assert.rejects(readScanLog('../config.json'), { status: 400 });
   });
 });

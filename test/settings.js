@@ -1,6 +1,6 @@
 // eslint-disable-next-line node/no-unpublished-require
-const chai = require('chai');
-const expect = chai.expect;
+const { expect } = require('chai');
+const assert = require('node:assert/strict');
 const express = require('express');
 const knexFactory = require('knex');
 
@@ -17,13 +17,8 @@ const { loadRuntimeSettings, saveRuntimeSettings } = require('../settings');
 const db = require('../database/db');
 const configRoutes = require('../routes/config');
 
-const GLOBAL_SETTING_KEYS = [
-  'pageSize',
-  'listPageSize',
-  'recentCount',
-  'rewindSeekTime',
-  'forwardSeekTime'
-];
+const defaults = { pageSize: 12, listPageSize: 50, recentCount: 20, rewindSeekTime: 5, forwardSeekTime: 30 };
+const upper = { pageSize: 100, listPageSize: 200, recentCount: 100, rewindSeekTime: 60, forwardSeekTime: 300 };
 
 describe('SQLite runtime settings', function () {
   let knex;
@@ -70,20 +65,18 @@ describe('SQLite runtime settings', function () {
     await knex.destroy();
   });
 
-  it('restores the five content and player settings as global runtime defaults', function () {
-    expect(runtimeDefaults).to.include({
-      pageSize: 12,
-      listPageSize: 50,
-      recentCount: 20,
-      rewindSeekTime: 5,
-      forwardSeekTime: 30
-    });
-    GLOBAL_SETTING_KEYS.forEach((key) => {
-      expect(config, key).to.have.property(key, runtimeDefaults[key]);
-    });
-  });
+  const checkPersisted = async expected => {
+    const rows = await knex('t_app_setting').select('key', 'value');
+    const saved = Object.fromEntries(rows.map(({ key, value }) => [key, value]));
+    expect(config).to.include(expected);
+    for (const [key, value] of Object.entries(expected)) {
+      expect(saved[key], key).to.equal(JSON.stringify(value));
+    }
+  };
 
-  it('loads runtime settings and ordered root folders from SQLite', async function () {
+  it('loads SQLite overrides and ordered roots over global defaults', async function () {
+    expect(runtimeDefaults).to.include(defaults);
+    expect(config).to.include(defaults);
     await knex('t_app_setting').insert([
       { key: 'pageSize', value: '36' },
       { key: 'rewindSeekTime', value: '10' }
@@ -97,11 +90,7 @@ describe('SQLite runtime settings', function () {
 
     await loadRuntimeSettings(knex);
 
-    expect(config.pageSize).to.equal(36);
-    expect(config.rewindSeekTime).to.equal(10);
-    expect(config.forwardSeekTime).to.equal(30);
-    expect(config.expiresIn).to.equal(2592000);
-    expect(config.tagLanguage).to.equal('zh-cn');
+    expect(config).to.include({ ...defaults, pageSize: 36, rewindSeekTime: 10, expiresIn: 2592000, tagLanguage: 'zh-cn' });
     expect(getPageSize()).to.equal(36);
     expect(getListPageSize()).to.equal(50);
     expect(sharedConfigHandle.export()).to.deep.equal({
@@ -114,68 +103,23 @@ describe('SQLite runtime settings', function () {
     ]);
   });
 
-  it('persists runtime settings and root folders in one transaction', async function () {
-    const [rootId] = await knex('t_root_folder').insert({
-      name: 'media',
-      path: '/media',
-      max_recursion_depth: 2
-    });
-    await knex('t_work').insert({
-      dir: 'RJ123456',
-      root_folder_id: rootId
-    });
-
-    await saveRuntimeSettings({
-      pageSize: 48,
-      listPageSize: 80,
-      recentCount: 15,
-      rewindSeekTime: 10,
-      forwardSeekTime: 45,
-      expiresIn: 3600,
-      skipCleanup: true,
-      tagLanguage: 'zh-tw',
-      rootFolders: [
-        { id: rootId, name: 'renamed', path: '/moved', maxRecursionDepth: 3 }
-      ]
-    }, knex);
-
-    const settings = await knex('t_app_setting').orderBy('key');
-    const settingsByKey = Object.fromEntries(settings.map(item => [item.key, item.value]));
-    const roots = await knex('t_root_folder').select();
-    const works = await knex('t_work').select();
-
-    expect(config).to.include({
-      pageSize: 48,
-      listPageSize: 80,
-      recentCount: 15,
-      rewindSeekTime: 10,
-      forwardSeekTime: 45,
-      expiresIn: 3600,
-      skipCleanup: true,
-      tagLanguage: 'zh-tw'
-    });
-    expect(config.rootFolders).to.deep.equal([
-      { id: rootId, name: 'renamed', path: '/moved', maxRecursionDepth: 3 }
-    ]);
-    expect(settingsByKey.pageSize).to.equal('48');
-    expect(settingsByKey.listPageSize).to.equal('80');
-    expect(settingsByKey.recentCount).to.equal('15');
-    expect(settingsByKey.rewindSeekTime).to.equal('10');
-    expect(settingsByKey.forwardSeekTime).to.equal('45');
-    expect(settingsByKey.expiresIn).to.equal('3600');
-    expect(settingsByKey.skipCleanup).to.equal('true');
-    expect(settingsByKey.tagLanguage).to.equal('"zh-tw"');
-    expect(roots).to.have.length(1);
-    expect(roots[0]).to.include({
-      id: rootId,
-      name: 'renamed',
-      path: '/moved',
-      max_recursion_depth: 3
-    });
-    expect(works[0]).to.include({
-      root_folder_id: rootId,
-      dir: 'RJ123456'
-    });
+  it('persists settings and renamed roots without breaking work references', async function () {
+    const [id] = await knex('t_root_folder').insert({ name: 'media', path: '/media' });
+    const work = { dir: 'RJ123456', root_folder_id: id };
+    await knex('t_work').insert(work);
+    const settings = {
+      pageSize: 48, listPageSize: 80, recentCount: 15, rewindSeekTime: 10, forwardSeekTime: 45,
+      expiresIn: 3600, skipCleanup: true, tagLanguage: 'zh-tw'
+    };
+    const rootFolders = [{ id, name: 'renamed', path: '/moved', maxRecursionDepth: 3 }];
+    await saveRuntimeSettings({ ...settings, rootFolders }, knex);
+    await checkPersisted(settings);
+    expect(config.rootFolders).to.deep.equal(rootFolders);
+    expect(await knex('t_root_folder')).to.deep.equal([{ id, name: 'renamed', path: '/moved', max_recursion_depth: 3 }]);
+    expect(await knex('t_work').first()).to.include(work);
+    setRuntimeConfig(runtimeDefaults);
+    await loadRuntimeSettings(knex);
+    expect(config).to.deep.include({ ...settings, rootFolders });
   });
 
   it('writes translations into t_tag only when the global language changes', async function () {
@@ -205,170 +149,69 @@ describe('SQLite runtime settings', function () {
   it('refuses to load when the migration has not been applied', async function () {
     await knex.schema.dropTable('t_app_setting');
 
-    try {
-      await loadRuntimeSettings(knex);
-      throw new Error('expected loadRuntimeSettings to fail');
-    } catch (err) {
-      expect(err.message).to.include('no such table');
-      expect(err.message).to.not.include('db-migrations');
-    }
-  });
-});
-
-describe('admin config route', function () {
-  let knex;
-  let server;
-  let baseUrl;
-  let originalRuntimeSettings;
-  let previousAuth;
-  let previousKnex;
-  let previousFreezeConfigFile;
-
-  const requestConfig = async (method, body) => {
-    const response = await fetch(`${baseUrl}/api/config/admin`, {
-      method,
-      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body)
-    });
-    let data;
-    try {
-      data = await response.json();
-    } catch (err) {
-      data = undefined;
-    }
-    return { status: response.status, data };
-  };
-
-  beforeEach(async function () {
-    originalRuntimeSettings = getRuntimeConfig();
-    previousAuth = config.auth;
-    previousKnex = db.knex;
-    previousFreezeConfigFile = process.env.FREEZE_CONFIG_FILE;
-    config.auth = false;
-    process.env.FREEZE_CONFIG_FILE = '1';
-
-    knex = knexFactory({
-      client: 'sqlite3',
-      connection: { filename: ':memory:' },
-      useNullAsDefault: true
-    });
-    await knex.schema.createTable('t_app_setting', table => {
-      table.string('key').primary();
-      table.text('value').notNullable();
-      table.timestamp('updated_at').defaultTo(knex.fn.now());
-    });
-    db.knex = knex;
-
-    const app = express();
-    app.use(express.json());
-    app.use('/api/config', configRoutes);
-    server = await new Promise((resolve) => {
-      const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
-    });
-    baseUrl = `http://127.0.0.1:${server.address().port}`;
+    await assert.rejects(loadRuntimeSettings(knex), err =>
+      err.message.includes('no such table') && !err.message.includes('db-migrations'));
   });
 
-  afterEach(async function () {
-    setRuntimeConfig(originalRuntimeSettings);
-    config.auth = previousAuth;
-    db.knex = previousKnex;
-    if (previousFreezeConfigFile === undefined) {
-      delete process.env.FREEZE_CONFIG_FILE;
-    } else {
-      process.env.FREEZE_CONFIG_FILE = previousFreezeConfigFile;
-    }
-    await new Promise(resolve => server.close(resolve));
-    await knex.destroy();
-  });
+  describe('admin config route', function () {
+    let server, previousAuth, previousKnex, previousFreeze;
 
-  it('returns the five global settings from /api/config/admin', async function () {
-    const response = await requestConfig('GET');
-
-    expect(response.status).to.equal(200);
-    GLOBAL_SETTING_KEYS.forEach((key) => {
-      expect(response.data.config, key).to.have.property(key, runtimeDefaults[key]);
+    before(async function () {
+      previousAuth = config.auth;
+      previousKnex = db.knex;
+      previousFreeze = process.env.FREEZE_CONFIG_FILE;
+      config.auth = false;
+      process.env.FREEZE_CONFIG_FILE = '1';
+      const app = express();
+      app.use(express.json());
+      app.use('/api/config', configRoutes);
+      server = app.listen(0, '127.0.0.1');
+      await require('node:events').once(server, 'listening');
     });
-  });
 
-  it('saves the five global settings through /api/config/admin', async function () {
-    const nextSettings = {
-      pageSize: 24,
-      listPageSize: 80,
-      recentCount: 15,
-      rewindSeekTime: 10,
-      forwardSeekTime: 45
+    beforeEach(() => { db.knex = knex; });
+    afterEach(() => { db.knex = previousKnex; });
+
+    after(async function () {
+      config.auth = previousAuth;
+      if (previousFreeze === undefined) delete process.env.FREEZE_CONFIG_FILE;
+      else process.env.FREEZE_CONFIG_FILE = previousFreeze;
+      await new Promise(resolve => server.close(resolve));
+    });
+
+    const request = async (settings, status = 200) => {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/api/config/admin`, {
+        method: settings ? 'PUT' : 'GET',
+        headers: { 'content-type': 'application/json' },
+        body: settings ? JSON.stringify({ config: settings }) : undefined
+      });
+      assert.equal(response.status, status, JSON.stringify(settings));
+      return (await response.json()).config;
     };
 
-    const response = await requestConfig('PUT', { config: nextSettings });
-
-    expect(response.status).to.equal(200);
-    expect(config).to.include(nextSettings);
-    expect(response.data.config).to.include(nextSettings);
-    expect(getPageSize()).to.equal(24);
-    expect(getListPageSize()).to.equal(80);
-    expect(sharedConfigHandle.export()).to.deep.equal({
-      rewindSeekTime: 10,
-      forwardSeekTime: 45
+    it('returns safe defaults and persists both bounds for all five settings', async function () {
+      const initial = await request();
+      expect(initial).to.include(defaults);
+      expect(initial).not.to.have.property('jwtsecret');
+      const lower = Object.fromEntries(Object.keys(upper).map(key => [key, 1]));
+      for (const values of [lower, upper]) {
+        const saved = await request(values);
+        expect(saved).to.include(values);
+        expect(saved).not.to.have.property('jwtsecret');
+        await checkPersisted(values);
+        expect(getPageSize()).to.equal(values.pageSize);
+        expect(getListPageSize()).to.equal(values.listPageSize);
+        const { rewindSeekTime, forwardSeekTime } = values;
+        expect(sharedConfigHandle.export()).to.deep.equal({ rewindSeekTime, forwardSeekTime });
+      }
     });
 
-    const rows = await knex('t_app_setting')
-      .select('key', 'value')
-      .whereIn('key', GLOBAL_SETTING_KEYS)
-      .orderBy('key', 'asc');
-    expect(Object.fromEntries(rows.map(row => [row.key, row.value]))).to.deep.equal({
-      pageSize: '24',
-      listPageSize: '80',
-      recentCount: '15',
-      rewindSeekTime: '10',
-      forwardSeekTime: '45'
+    it('rejects invalid values without changing memory or SQLite', async function () {
+      const before = getRuntimeConfig();
+      for (const [key, max] of Object.entries(upper)) await request({ [key]: max + 1 }, 422);
+      for (const pageSize of [0, 12.5, 'abc', null]) await request({ pageSize }, 422);
+      expect(await knex('t_app_setting')).to.be.empty;
+      expect(getRuntimeConfig()).to.deep.equal(before);
     });
-  });
-
-  it('rejects out-of-range values without saving or changing the runtime config', async function () {
-    const before = getRuntimeConfig();
-    const invalidSettings = [
-      { pageSize: 0 },
-      { pageSize: 101 },
-      { listPageSize: 201 },
-      { recentCount: 101 },
-      { rewindSeekTime: 61 },
-      { forwardSeekTime: 301 },
-      { pageSize: 12.5 },
-      { pageSize: 'abc' },
-      { pageSize: null }
-    ];
-
-    for (const settings of invalidSettings) {
-      const response = await requestConfig('PUT', { config: settings });
-      expect(response.status, JSON.stringify(settings)).to.equal(422);
-    }
-
-    expect(await knex('t_app_setting').select()).to.have.length(0);
-    expect(getRuntimeConfig()).to.deep.equal(before);
-  });
-
-  it('accepts the lower and upper bounds of the five global settings', async function () {
-    const lower = {
-      pageSize: 1,
-      listPageSize: 1,
-      recentCount: 1,
-      rewindSeekTime: 1,
-      forwardSeekTime: 1
-    };
-    const upper = {
-      pageSize: 100,
-      listPageSize: 200,
-      recentCount: 100,
-      rewindSeekTime: 60,
-      forwardSeekTime: 300
-    };
-
-    const lowerResponse = await requestConfig('PUT', { config: lower });
-    expect(lowerResponse.status).to.equal(200);
-    expect(config).to.include(lower);
-
-    const upperResponse = await requestConfig('PUT', { config: upper });
-    expect(upperResponse.status).to.equal(200);
-    expect(config).to.include(upper);
   });
 });

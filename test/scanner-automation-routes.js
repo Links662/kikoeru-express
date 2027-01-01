@@ -28,19 +28,13 @@ describe('scanner automation routes', function () {
     server.close(done);
   });
 
+  const submit = type => axios.post(`${baseUrl}/api/scanner/automations`, {
+    type, cronExpression: '0 3 * * *', enabled: true
+  }, { validateStatus: status => status < 500 });
+
   it('rejects retired subtitle and cover task types', async function () {
     for (const type of ['subtitles', 'covers']) {
-      let response;
-      try {
-        await axios.post(`${baseUrl}/api/scanner/automations`, {
-          type,
-          cronExpression: '0 3 * * *',
-          enabled: true
-        });
-      } catch (err) {
-        response = err.response;
-      }
-
+      const response = await submit(type);
       expect(response.status).to.equal(400);
       expect(response.data.errors[0].msg).to.include('scan, update, tags');
     }
@@ -48,19 +42,10 @@ describe('scanner automation routes', function () {
 
   it('requires administrator access when authentication is enabled', async function () {
     config.auth = true;
-    let response;
     try {
-      await axios.post(`${baseUrl}/api/scanner/automations`, {
-        type: 'scan',
-        cronExpression: '0 3 * * *',
-        enabled: true
-      });
-    } catch (err) {
-      response = err.response;
+      expect((await submit('scan')).status).to.equal(403);
     } finally {
       config.auth = false;
     }
-
-    expect(response.status).to.equal(403);
   });
 });

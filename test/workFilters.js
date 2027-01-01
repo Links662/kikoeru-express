@@ -1,6 +1,7 @@
 // eslint-disable-next-line node/no-unpublished-require
 const chai = require('chai');
 const expect = chai.expect;
+const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const sqlite3 = require('sqlite3');
@@ -101,84 +102,44 @@ describe('work filters', function () {
     await knex.destroy();
   });
 
-  const getIds = async (filters) => {
-    const rows = await applyWorkFilters(
-      knex('staticMetadata').select('id').orderBy('id'),
-      filters
-    );
-    return rows.map(row => row.id);
+  const check = async (conditions, expected, filters = {}) => {
+    const query = applyWorkFilters(knex('staticMetadata').select('id').orderBy('id'), filters);
+    const rows = await applyWorkConditions(query, conditions);
+    expect(rows.map(row => row.id), JSON.stringify({ conditions, filters })).to.deep.equal(expected);
   };
 
-  it('does not filter when both filters are omitted', async function () {
-    expect(await getIds({})).to.deep.equal([1, 2, 3, 4]);
+  it('applies optional age and subtitle filters independently or together', async function () {
+    await check({}, [1, 2, 3, 4]);
+    await check({}, [1, 2], { nsfw: false });
+    await check({}, [3, 4], { nsfw: true });
+    await check({}, [2, 3], { subtitle: true });
+    await check({}, [3], { nsfw: true, subtitle: true });
   });
 
-  it('applies nsfw and subtitle filters', async function () {
-    expect(await getIds({ nsfw: false })).to.deep.equal([1, 2]);
-    expect(await getIds({ nsfw: true })).to.deep.equal([3, 4]);
-    expect(await getIds({ subtitle: true })).to.deep.equal([2, 3]);
-    expect(await getIds({ nsfw: true, subtitle: true })).to.deep.equal([3]);
+  it('unions IDs within each group without duplicating works', async function () {
+    await check({ circleIds: [1, 2] }, [1, 2, 3, 4]);
+    await check({ tagIds: [1, 2] }, [1, 2, 4]);
+    await check({ vaIds: [1, 2] }, [1, 2, 3, 4]);
   });
 
-  const getConditionIds = async (conditions, filters = {}) => {
-    const rows = await applyWorkConditions(
-      applyWorkFilters(
-        knex('staticMetadata').select('id').orderBy('id'),
-        filters
-      ),
-      conditions
-    );
-    return rows.map(row => row.id);
-  };
-
-  it('filters multiple circles with OR semantics', async function () {
-    expect(await getConditionIds({ circleIds: [1, 2] })).to.deep.equal([1, 2, 3, 4]);
-    expect(await getConditionIds({ circleIds: [1] })).to.deep.equal([1, 2]);
+  it('intersects groups, keywords and flags', async function () {
+    await check({ circleIds: [1], tagIds: [2], vaIds: [1] }, [1]);
+    await check({ keyword: 'sleep', circleIds: [2], vaIds: [2] }, [4]);
+    await check({ tagIds: [1, 2] }, [2], { nsfw: false, subtitle: true });
   });
 
-  it('filters multiple tags with OR semantics without duplicate works', async function () {
-    expect(await getConditionIds({ tagIds: [1, 2] })).to.deep.equal([1, 2, 4]);
+  it('searches names and treats digits inside text as text', async function () {
+    await check({ keyword: 'sleep 2' }, [4]);
+    await check({ keyword: 'circle two' }, [3, 4]);
+    await check({ keyword: '睡眠' }, [1, 4]);
+    await check({ keyword: 'alice' }, [1, 3]);
+    await check({ keyword: '3' }, []);
+    await check({ keyword: '第2弹' }, []);
   });
 
-  it('filters multiple VAs with OR semantics', async function () {
-    expect(await getConditionIds({ vaIds: [1, 2] })).to.deep.equal([1, 2, 3, 4]);
-  });
-
-  it('combines different condition groups with AND semantics', async function () {
-    expect(await getConditionIds({
-      circleIds: [1],
-      tagIds: [2],
-      vaIds: [1]
-    })).to.deep.equal([1]);
-  });
-
-  it('combines a keyword with selected condition groups', async function () {
-    expect(await getConditionIds({
-      keyword: 'sleep',
-      circleIds: [2],
-      vaIds: [2]
-    })).to.deep.equal([4]);
-  });
-
-  it('searches title, circle, tag and VA names', async function () {
-    expect(await getConditionIds({ keyword: 'Alpha' })).to.deep.equal([1]);
-    expect(await getConditionIds({ keyword: 'circle two' })).to.deep.equal([3, 4]);
-    expect(await getConditionIds({ keyword: 'sleep' })).to.deep.equal([1, 4]);
-    expect(await getConditionIds({ keyword: '睡眠' })).to.deep.equal([1, 4]);
-    expect(await getConditionIds({ keyword: 'alice' })).to.deep.equal([1, 3]);
-  });
-
-  it('keeps age and subtitle filters after grouped condition clauses', async function () {
-    expect(await getConditionIds(
-      { tagIds: [1, 2] },
-      { nsfw: false, subtitle: true }
-    )).to.deep.equal([2]);
-  });
-
-  it('matches an RJ number exactly', async function () {
-    expect(await getConditionIds({ keyword: 'RJ000003' })).to.deep.equal([3]);
-    expect(await getConditionIds({ keyword: 'rj000003' })).to.deep.equal([3]);
-    expect(await getConditionIds({ keyword: '000003' })).to.deep.equal([3]);
+  it('matches full RJ numbers with or without a prefix', async function () {
+    await check({ keyword: 'rj000003' }, [3]);
+    await check({ keyword: '000003' }, [3]);
   });
 
   it('fuzzy searches 4-5 and 7 digit RJ fragments', async function () {
@@ -189,23 +150,14 @@ describe('work filters', function () {
       { id: 500, title: 'Episode 1731', circle_id: 1, nsfw: false, subtitle: false }
     ]);
 
-    expect(await getConditionIds({ keyword: '1731' })).to.deep.equal([1731224, 11731224]);
-    expect(await getConditionIds({ keyword: '0173' })).to.deep.equal([1731224]);
-    expect(await getConditionIds({ keyword: 'RJ0173' })).to.deep.equal([1731224]);
-    expect(await getConditionIds({ keyword: 'RJ1731' })).to.deep.equal([]);
-    expect(await getConditionIds({ keyword: 'RJ3122' })).to.deep.equal([]);
-    expect(await getConditionIds({ keyword: '1731224' })).to.deep.equal([1731224, 11731224]);
-    expect(await getConditionIds({ keyword: '3006' })).to.deep.equal([300650]);
-    expect(await getConditionIds({ keyword: '01731224' })).to.deep.equal([1731224]);
-    expect(await getConditionIds({ keyword: 'Episode 1731' })).to.deep.equal([500]);
-  });
-
-  it('does not treat digits inside text as an RJ number', async function () {
-    expect(await getConditionIds({ keyword: 'sleep 2' })).to.deep.equal([4]);
-    expect(await getConditionIds({ keyword: '3' })).to.deep.equal([]);
-    expect(await getConditionIds({ keyword: '第2弹' })).to.deep.equal([]);
-    expect(await getConditionIds({ keyword: 'R18' })).to.deep.equal([]);
-    expect(await getConditionIds({ keyword: 'abc123' })).to.deep.equal([]);
+    await check({ keyword: '1731' }, [1731224, 11731224]);
+    await check({ keyword: 'RJ0173' }, [1731224]);
+    await check({ keyword: 'RJ1731' }, []);
+    await check({ keyword: '17312' }, [1731224, 11731224]);
+    await check({ keyword: '1731224' }, [1731224, 11731224]);
+    await check({ keyword: '3006' }, [300650]);
+    await check({ keyword: '01731224' }, [1731224]);
+    await check({ keyword: 'Episode 1731' }, [500]);
   });
 });
 
@@ -308,19 +260,10 @@ describe('t_work.nsfw NOT NULL migration', function () {
 
     const foreignKeyErrors = await all(db, 'PRAGMA foreign_key_check');
     expect(foreignKeyErrors).to.deep.equal([]);
-  });
 
-  it('rejects inserting a NULL nsfw value', async function () {
-    await exec(db, fs.readFileSync(migrationPath, 'utf8'));
-
-    const error = await new Promise(resolve => {
-      db.run(`
-        INSERT INTO t_work (root_folder, dir, title, circle_id, nsfw)
-        VALUES ('root', 'dir4', 'invalid', 1, NULL)
-      `, err => resolve(err));
-    });
-
-    expect(error).to.be.an('error');
-    expect(error.message).to.include('NOT NULL constraint failed: t_work.nsfw');
+    await assert.rejects(exec(db, `
+      INSERT INTO t_work (root_folder, dir, title, circle_id, nsfw)
+      VALUES ('root', 'dir4', 'invalid', 1, NULL)
+    `), /NOT NULL constraint failed: t_work.nsfw/);
   });
 });

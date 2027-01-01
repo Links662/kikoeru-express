@@ -1,47 +1,17 @@
-// eslint-disable-next-line node/no-unpublished-require
-const chai = require('chai');
-const expect = chai.expect;
-const path = require('path');
-const {
-  config,
-  setBootstrapConfig
-} = require('../config');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { config, setBootstrapConfig } = require('../config');
 
 describe('bootstrap log settings', function () {
-  let originalLogFolderDir;
-  let originalLogUseDefaultPath;
-
-  beforeEach(function () {
-    originalLogFolderDir = config.logFolderDir;
-    originalLogUseDefaultPath = config.logUseDefaultPath;
-  });
-
-  afterEach(function () {
-    setBootstrapConfig({
-      logFolderDir: originalLogFolderDir,
-      logUseDefaultPath: originalLogUseDefaultPath
-    }, false);
-  });
-
-  it('resolves a custom log directory like the cover directory', function () {
-    setBootstrapConfig({
-      logFolderDir: 'custom-logs',
-      logUseDefaultPath: false
-    }, false);
-
-    expect(config.logFolderDir).to.equal(
-      path.join(__dirname, '..', 'custom-logs')
-    );
-  });
-
-  it('uses the fixed log root when the default path is enabled', function () {
-    setBootstrapConfig({
-      logFolderDir: path.join(__dirname, '..', 'custom-logs'),
-      logUseDefaultPath: true
-    }, false);
-
-    expect(config.logFolderDir).to.equal(
-      path.join(__dirname, '..', 'logs')
-    );
+  it('resolves custom log directories and restores the default root when enabled', function () {
+    const { logFolderDir, logUseDefaultPath } = config;
+    try {
+      setBootstrapConfig({ logFolderDir: 'custom-logs', logUseDefaultPath: false }, false);
+      assert.equal(config.logFolderDir, path.join(__dirname, '..', 'custom-logs'));
+      setBootstrapConfig({ logUseDefaultPath: true }, false);
+      assert.equal(config.logFolderDir, path.join(__dirname, '..', 'logs'));
+    } finally {
+      setBootstrapConfig({ logFolderDir, logUseDefaultPath }, false);
+    }
   });
 });

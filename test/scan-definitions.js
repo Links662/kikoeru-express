@@ -10,22 +10,13 @@ const {
 } = require('../state/scanDefinitions');
 
 describe('scan definitions', function () {
-  it('defines every scan kind exactly once', function () {
-    expect(SCAN_KINDS).to.deep.equal([
-      'scan',
-      'update',
-      'tags'
-    ]);
-    expect(new Set(SCAN_KINDS).size).to.equal(SCAN_KINDS.length);
-    expect(new Set(SCAN_DEFINITIONS.map(item => item.actionEvent)).size)
-      .to.equal(SCAN_DEFINITIONS.length);
-  });
-
-  it('maps every kind to an existing worker entry', function () {
-    for (const definition of SCAN_DEFINITIONS) {
-      expect(definition.actionEvent).to.match(/^PERFORM_/);
-      expect(SCANNER_ENTRY[definition.kind]).to.be.a('string');
-      expect(fs.existsSync(SCANNER_ENTRY[definition.kind])).to.equal(true);
+  it('maps each unique scan kind and action to a worker', function () {
+    expect(SCAN_KINDS).to.deep.equal(['scan', 'update', 'tags']);
+    expect(new Set(SCAN_DEFINITIONS.map(item => item.actionEvent)).size).to.equal(SCAN_DEFINITIONS.length);
+    for (const { actionEvent, kind } of SCAN_DEFINITIONS) {
+      expect(actionEvent).to.match(/^PERFORM_/);
+      expect(SCANNER_ENTRY[kind]).to.be.a('string');
+      expect(fs.existsSync(SCANNER_ENTRY[kind]), kind).to.equal(true);
     }
   });
 

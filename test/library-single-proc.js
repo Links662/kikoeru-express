@@ -1,164 +1,57 @@
-// eslint-disable-next-line node/no-unpublished-require
-const chai = require('chai');
-const expect = chai.expect;
-const {
-  createLibrarySingleProc
-} = require('../filesystem/scanner/librarySingleProc');
-const {
-  WORK_OPERATION_PLANS
-} = require('../filesystem/scanner/contracts');
+const assert = require('node:assert/strict');
+const { createLibrarySingleProc } = require('../filesystem/scanner/librarySingleProc');
+const { WORK_OPERATION_PLANS: plans } = require('../filesystem/scanner/contracts');
 
-const createOutput = () => ({
-  startTask: () => {},
-  finishTask: () => {},
-  forWork: () => ({ error: () => {} })
-});
+const createProcessor = (metadata, subtitle = 'updated') => {
+  const calls = [];
+  const errors = [];
+  const operation = (name, result) => async (work, mode) => {
+    calls.push([name, mode]);
+    if (result instanceof Error) throw result;
+    return result;
+  };
+  const run = createLibrarySingleProc({
+    metadataOperation: operation('metadata', metadata),
+    subtitleOperation: operation('subtitle', subtitle),
+    coverOperation: operation('cover', 'repaired'),
+    output: {
+      startTask: () => {},
+      finishTask: () => {},
+      forWork: () => ({ error: message => errors.push(message) })
+    }
+  });
+  return { run, calls, errors };
+};
 
 describe('library single work processor', function () {
-  it('executes enabled operations in order with their modes', async function () {
-    const calls = [];
-    const process = createLibrarySingleProc({
-      metadataOperation: async (work, mode) => {
-        calls.push({ name: 'metadata', work, mode });
-        return 'updated';
-      },
-      subtitleOperation: async (work, mode) => {
-        calls.push({ name: 'subtitle', work, mode });
-        return 'skipped';
-      },
-      coverOperation: async (work, mode) => {
-        calls.push({ name: 'cover', work, mode });
-        return 'repaired';
-      },
-      output: createOutput()
-    });
-    const work = { id: 100001 };
-
-    const result = await process(
-      work,
-      WORK_OPERATION_PLANS.libraryRefresh
-    );
-
-    expect(calls.map(call => [call.name, call.mode])).to.deep.equal([
-      ['metadata', 'refresh'],
-      ['subtitle', 'scan'],
-      ['cover', 'maintain']
-    ]);
-    expect(result.outcomes).to.deep.equal({
-      metadata: 'updated',
-      subtitle: 'skipped',
-      cover: 'repaired'
-    });
-  });
-
-  it('continues after metadata refresh failure', async function () {
-    const calls = [];
-    const process = createLibrarySingleProc({
-      metadataOperation: async () => {
-        calls.push('metadata');
-        return 'failed';
-      },
-      subtitleOperation: async () => {
-        calls.push('subtitle');
-        return 'updated';
-      },
-      coverOperation: async () => {
-        calls.push('cover');
-        return 'skipped';
-      },
-      output: createOutput()
-    });
-
-    const result = await process(
-      { id: 100001 },
-      WORK_OPERATION_PLANS.libraryRefresh
-    );
-
-    expect(calls).to.deep.equal(['metadata', 'subtitle', 'cover']);
-    expect(result.outcomes.metadata).to.equal('failed');
-    expect(result.outcomes.subtitle).to.equal('updated');
+  it('runs refresh stages in order even after reported or thrown metadata failures', async function () {
+    const failure = new Error('模拟失败');
+    for (const [metadata, subtitle] of [['updated', 'skipped'], ['failed', 'updated'], [failure, 'updated']]) {
+      const { run, calls, errors } = createProcessor(metadata, subtitle);
+      const { outcomes } = await run({ id: 100001 }, plans.libraryRefresh);
+      assert.deepEqual(calls, [['metadata', 'refresh'], ['subtitle', 'scan'], ['cover', 'maintain']]);
+      assert.deepEqual(outcomes, {
+        metadata: metadata === failure ? 'failed' : metadata, subtitle, cover: 'repaired'
+      });
+      assert.deepEqual(errors, metadata instanceof Error ? ['元数据操作失败: 模拟失败'] : []);
+    }
   });
 
   it('stops dependent operations when new work import fails', async function () {
-    const calls = [];
-    const process = createLibrarySingleProc({
-      metadataOperation: async () => {
-        calls.push('metadata');
-        return 'failed';
-      },
-      subtitleOperation: async () => {
-        calls.push('subtitle');
-        return 'skipped';
-      },
-      coverOperation: async () => {
-        calls.push('cover');
-        return 'added';
-      },
-      output: createOutput()
-    });
-
-    const result = await process(
-      { id: 100001, rootFolderId: 1, relativePath: 'RJ100001' },
-      WORK_OPERATION_PLANS.libraryNew
-    );
-
-    expect(calls).to.deep.equal(['metadata']);
-    expect(result.outcomes).to.deep.equal({ metadata: 'failed' });
+    const { run, calls } = createProcessor('failed');
+    const work = { id: 100001, rootFolderId: 1, relativePath: 'RJ100001' };
+    const { outcomes } = await run(work, plans.libraryNew);
+    assert.deepEqual(calls, [['metadata', 'import']]);
+    assert.deepEqual(outcomes, { metadata: 'failed' });
   });
 
-  it('skips metadata after the shared stream is blocked', async function () {
-    let metadataCalls = 0;
-    const process = createLibrarySingleProc({
-      metadataOperation: async () => {
-        metadataCalls += 1;
-        return 'blocked';
-      },
-      subtitleOperation: async () => 'skipped',
-      coverOperation: async () => 'skipped',
-      output: createOutput()
-    });
+  it('skips only metadata after the shared stream is blocked', async function () {
+    const { run, calls } = createProcessor('blocked');
     const context = { metadataState: { blocked: false } };
-
-    const first = await process(
-      { id: 100001 },
-      WORK_OPERATION_PLANS.libraryRefresh,
-      context
-    );
-    const second = await process(
-      { id: 100002 },
-      WORK_OPERATION_PLANS.libraryRefresh,
-      context
-    );
-
-    expect(metadataCalls).to.equal(1);
-    expect(first.outcomes.metadata).to.equal('blocked');
-    expect(second.outcomes.metadata).to.equal('blocked');
-  });
-
-  it('uses Chinese operation names in error logs', async function () {
-    const messages = [];
-    const process = createLibrarySingleProc({
-      metadataOperation: async () => {
-        throw new Error('模拟失败');
-      },
-      subtitleOperation: async () => 'skipped',
-      coverOperation: async () => 'skipped',
-      output: {
-        startTask: () => {},
-        finishTask: () => {},
-        forWork: () => ({
-          error: message => messages.push(message)
-        })
-      }
-    });
-
-    await process(
-      { id: 100001 },
-      WORK_OPERATION_PLANS.libraryRefresh
-    );
-
-    expect(messages).to.deep.equal([
-      '元数据操作失败: 模拟失败'
-    ]);
+    for (const id of [100001, 100002]) {
+      const { outcomes } = await run({ id }, plans.libraryRefresh, context);
+      assert.deepEqual(outcomes, { metadata: 'blocked', subtitle: 'updated', cover: 'repaired' });
+    }
+    assert.equal(calls.filter(([name]) => name === 'metadata').length, 1);
   });
 });

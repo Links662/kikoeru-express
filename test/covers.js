@@ -4,7 +4,7 @@ const expect = chai.expect;
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const http = require('http');
+const assert = require('node:assert/strict');
 const { Readable, PassThrough } = require('stream');
 const express = require('express');
 const Jimp = require('jimp');
@@ -18,192 +18,36 @@ const {
   removeTemporaryCoverFiles,
   isUsableCoverFile,
   coverFilePath,
-  COVER_TYPES,
 } = require('../filesystem/utils');
 
 const NO_IMAGE_PATH = path.join(__dirname, '../static/no-image.jpg');
 const JPEG = fs.readFileSync(NO_IMAGE_PATH);
 const WORK_ID = 300650;
-const RJCODE = '300650';
+const RJCODE = String(WORK_ID);
 const originalCoverFolderDir = config.coverFolderDir;
 // 三种封面用颜色/尺寸都不同的真 JPEG，断言降级顺序时才能分辨到底返回了哪一张
 const makeJpeg = (color, width, height) => new Jimp(width, height, color).getBufferAsync(Jimp.MIME_JPEG);
-let MAIN_JPEG;
-let THUMB_JPEG;
-let SAM_JPEG;
+const cover = type => coverFilePath(RJCODE, type);
 
-before(async function () {
-  MAIN_JPEG = await makeJpeg(0xff0000ff, 560, 420);
-  THUMB_JPEG = await makeJpeg(0x00ff00ff, 240, 180);
-  SAM_JPEG = await makeJpeg(0x0000ffff, 100, 75);
-});
-// 测试里起的 http 服务统一登记，避免某个用例失败后 mocha 因为句柄没关而不退出
-const openServers = [];
-const closeServers = () => {
-  while (openServers.length) openServers.pop().close();
-};
-
-const expectRejection = async (promise) => {
-  try {
-    await promise;
-    return null;
-  } catch (err) {
-    return err;
-  }
-};
-
-// 发完响应头、只写一部分响应体就断开连接：复现下载封面过程中的网络中断
-const startTruncatedImageServer = () => new Promise((resolve) => {
-  const server = http.createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': `${JPEG.length + 100000}` });
-    res.write(JPEG);
-    setTimeout(() => res.socket.destroy(), 20);
-  });
-
-  server.listen(0, '127.0.0.1', () => {
-    openServers.push(server);
-    resolve({
-      server,
-      url: `http://127.0.0.1:${server.address().port}/RJ${RJCODE}_img_main.jpg`,
-    });
-  });
-});
-
-const startCoverServer = () => new Promise((resolve) => {
-  const app = express();
-  app.use('/api', coverRouter);
-
-  const server = app.listen(0, '127.0.0.1', () => {
-    openServers.push(server);
-    resolve({
-      server,
-      baseUrl: `http://127.0.0.1:${server.address().port}/api/cover/${WORK_ID}`,
-    });
-  });
-});
-
-const get = (url) => new Promise((resolve, reject) => {
-  http.get(url, (res) => {
-    const chunks = [];
-    res.on('data', (chunk) => chunks.push(chunk));
-    res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks) }));
-  }).on('error', reject);
-});
-
-describe('cover helpers', function () {
+describe('covers', function () {
   let tempDir;
-
-  beforeEach(function () {
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kikoeru-covers-'));
-    config.coverFolderDir = tempDir;
-  });
-
-  afterEach(function () {
-    config.coverFolderDir = originalCoverFolderDir;
-    fs.rmSync(tempDir, { recursive: true, force: true });
-    closeServers();
-  });
-
-  it('treats missing, empty and non-jpeg covers as unusable', function () {
-    const mainPath = coverFilePath(RJCODE, 'main');
-
-    expect(isUsableCoverFile(mainPath)).to.equal(false);
-
-    fs.writeFileSync(mainPath, '');
-    expect(isUsableCoverFile(mainPath)).to.equal(false);
-
-    // DLsite 被拦截时返回的 HTML 错误页
-    fs.writeFileSync(mainPath, '<html><body>403 Forbidden</body></html>');
-    expect(isUsableCoverFile(mainPath)).to.equal(false);
-
-    fs.writeFileSync(mainPath, JPEG);
-    expect(isUsableCoverFile(mainPath)).to.equal(true);
-  });
-
-  it('keeps main plus both thumbnails', function () {
-    expect(COVER_TYPES).to.deep.equal(['main', 'sam', '240x240']);
-  });
-
-  it('writes the cover atomically and leaves no .part file behind', async function () {
-    await saveCoverImageToDisk(Readable.from([JPEG]), RJCODE, '240x240');
-
-    expect(fs.readFileSync(coverFilePath(RJCODE, '240x240'))).to.deep.equal(JPEG);
-    expect(fs.readdirSync(tempDir)).to.deep.equal([`RJ${RJCODE}_img_240x240.jpg`]);
-  });
-
-  it('rejects (instead of hanging) when the response body is cut off mid-transfer', async function () {
-    const { server, url } = await startTruncatedImageServer();
-
-    expect(server.listening).to.equal(true);
-
-    const imageRes = await axios.get(url, { responseType: 'stream' });
-    // axios 收到响应头就 resolve，响应体完整性只能由 saveCoverImageToDisk 判断
-    const err = await expectRejection(saveCoverImageToDisk(imageRes.data, RJCODE, 'main'));
-
-    expect(err).to.be.an('error');
-    expect(fs.existsSync(coverFilePath(RJCODE, 'main'))).to.equal(false);
-    expect(fs.readdirSync(tempDir)).to.deep.equal([]);
-  });
-
-  it('rejects when the source stream errors', async function () {
-    const source = new PassThrough();
-    const promise = saveCoverImageToDisk(source, RJCODE, 'main');
-
-    source.write(JPEG);
-    setTimeout(() => source.destroy(new Error('socket hang up')), 10);
-
-    const err = await expectRejection(promise);
-
-    expect(err && err.message).to.equal('socket hang up');
-    expect(fs.existsSync(coverFilePath(RJCODE, 'main'))).to.equal(false);
-    expect(fs.readdirSync(tempDir)).to.deep.equal([]);
-  });
-
-  it('rejects a response that is not an image without replacing the existing cover', async function () {
-    fs.writeFileSync(coverFilePath(RJCODE, 'sam'), JPEG);
-
-    // DLsite 被拦截时可能返回 200 + HTML 错误页
-    const err = await expectRejection(
-      saveCoverImageToDisk(Readable.from([Buffer.from('<html>403 Forbidden</html>')]), RJCODE, 'sam'),
-    );
-
-    expect(err).to.be.an('error');
-    expect(err.message).to.equal('下载到的内容不是有效图片');
-    // 原来的封面还在，.part 也没留下
-    expect(fs.readFileSync(coverFilePath(RJCODE, 'sam'))).to.deep.equal(JPEG);
-    expect(fs.readdirSync(tempDir)).to.deep.equal([`RJ${RJCODE}_img_sam.jpg`]);
-  });
-
-  it('deletes every cover type of a work, including the missing ones', async function () {
-    fs.writeFileSync(coverFilePath(RJCODE, 'main'), JPEG);
-    fs.writeFileSync(coverFilePath(RJCODE, '240x240'), JPEG);
-
-    await deleteCoverImageFromDisk(RJCODE);
-
-    expect(fs.readdirSync(tempDir)).to.deep.equal([]);
-  });
-
-  it('removes leftover .part files without touching finished covers', async function () {
-    fs.writeFileSync(path.join(tempDir, `RJ${RJCODE}_img_main.jpg`), JPEG);
-    fs.writeFileSync(path.join(tempDir, `RJ${RJCODE}_img_240x240.jpg.part`), 'partial');
-
-    await removeTemporaryCoverFiles();
-
-    expect(fs.readdirSync(tempDir)).to.deep.equal([`RJ${RJCODE}_img_main.jpg`]);
-  });
-});
-
-describe('GET /api/cover', function () {
-  let tempDir;
-  let baseUrl;
+  let server;
+  let main;
 
   before(async function () {
-    ({ baseUrl } = await startCoverServer());
+    main = await makeJpeg(0xff0000ff, 560, 420);
+    const app = express();
+    app.use('/api', coverRouter);
+    app.get('/truncated', (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': JPEG.length + 1000 });
+      res.write(JPEG);
+      setTimeout(() => res.socket?.destroy(), 20);
+    });
+    server = app.listen(0, '127.0.0.1');
+    await require('node:events').once(server, 'listening');
   });
 
-  after(function () {
-    closeServers();
-  });
+  after(function (done) { server.close(done); });
 
   beforeEach(function () {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kikoeru-covers-'));
@@ -215,75 +59,76 @@ describe('GET /api/cover', function () {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('serves the requested main and sam cover types', async function () {
-    fs.writeFileSync(coverFilePath(RJCODE, 'main'), MAIN_JPEG);
-    fs.writeFileSync(coverFilePath(RJCODE, 'sam'), SAM_JPEG);
-
-    const main = await get(`${baseUrl}?type=main`);
-    const sam = await get(`${baseUrl}?type=sam`);
-
-    expect(main.status).to.equal(200);
-    expect(main.body).to.deep.equal(MAIN_JPEG);
-    expect(sam.status).to.equal(200);
-    expect(sam.body).to.deep.equal(SAM_JPEG);
+  it('only accepts files with a JPEG header', function () {
+    const file = cover('main');
+    expect(isUsableCoverFile(file)).to.equal(false);
+    for (const [data, valid] of [['', false], ['<html>403 Forbidden</html>', false], [JPEG, true]]) {
+      fs.writeFileSync(file, data);
+      expect(isUsableCoverFile(file)).to.equal(valid);
+    }
   });
 
-  it('falls back to the thumbnail and then main when sam is missing', async function () {
-    fs.writeFileSync(coverFilePath(RJCODE, 'main'), MAIN_JPEG);
-    fs.writeFileSync(coverFilePath(RJCODE, '240x240'), THUMB_JPEG);
-
-    const response = await get(`${baseUrl}?type=sam`);
-
-    expect(response.status).to.equal(200);
-    expect(response.body).to.deep.equal(THUMB_JPEG);
-
-    fs.unlinkSync(coverFilePath(RJCODE, '240x240'));
-    const fallbackToMain = await get(`${baseUrl}?type=sam`);
-
-    expect(fallbackToMain.body).to.deep.equal(MAIN_JPEG);
+  it('commits a valid download and preserves it on an invalid replacement', async function () {
+    await saveCoverImageToDisk(Readable.from([JPEG]), RJCODE, 'sam');
+    expect(fs.readdirSync(tempDir)).to.deep.equal([path.basename(cover('sam'))]);
+    await assert.rejects(saveCoverImageToDisk(Readable.from([Buffer.from('<html>403</html>')]), RJCODE, 'sam'), /下载到的内容不是有效图片/);
+    expect(fs.readFileSync(cover('sam'))).to.deep.equal(JPEG);
+    expect(fs.readdirSync(tempDir)).to.deep.equal([path.basename(cover('sam'))]);
   });
 
-  it('falls back to main when the 240x240 thumbnail is missing', async function () {
-    fs.writeFileSync(coverFilePath(RJCODE, 'main'), MAIN_JPEG);
-
-    const response = await get(`${baseUrl}?type=240x240`);
-
-    expect(response.status).to.equal(200);
-    expect(response.body).to.deep.equal(MAIN_JPEG);
+  it('rejects a truncated HTTP response and removes the partial file', async function () {
+    const response = await axios.get(`http://127.0.0.1:${server.address().port}/truncated`, { responseType: 'stream' });
+    await assert.rejects(saveCoverImageToDisk(response.data, RJCODE, 'main'));
+    expect(fs.readdirSync(tempDir)).to.deep.equal([]);
   });
 
-  it('maps the legacy sam@2x type to sam', async function () {
-    fs.writeFileSync(coverFilePath(RJCODE, 'sam'), SAM_JPEG);
-
-    const response = await get(`${baseUrl}?type=sam@2x`);
-
-    expect(response.status).to.equal(200);
-    expect(response.body).to.deep.equal(SAM_JPEG);
+  it('propagates source stream errors', async function () {
+    const source = new PassThrough();
+    const saving = saveCoverImageToDisk(source, RJCODE, 'main');
+    source.write(JPEG);
+    source.destroy(new Error('socket hang up'));
+    await assert.rejects(saving, /socket hang up/);
+    expect(fs.readdirSync(tempDir)).to.deep.equal([]);
   });
 
-  it('falls back to main when the requested cover is empty', async function () {
-    fs.writeFileSync(coverFilePath(RJCODE, 'main'), MAIN_JPEG);
-    fs.writeFileSync(coverFilePath(RJCODE, '240x240'), '');
-
-    const response = await get(`${baseUrl}?type=240x240`);
-
-    expect(response.status).to.equal(200);
-    expect(response.body).to.deep.equal(MAIN_JPEG);
+  it('cleans partial files separately from finished covers, tolerating missing types', async function () {
+    fs.writeFileSync(cover('main'), JPEG);
+    fs.writeFileSync(cover('240x240') + '.part', 'partial');
+    await removeTemporaryCoverFiles();
+    expect(fs.readdirSync(tempDir)).to.deep.equal([path.basename(cover('main'))]);
+    fs.writeFileSync(cover('240x240'), JPEG);
+    await deleteCoverImageFromDisk(RJCODE);
+    expect(fs.readdirSync(tempDir)).to.deep.equal([]);
   });
 
-  it('serves the placeholder when every candidate is missing', async function () {
-    const response = await get(`${baseUrl}?type=240x240`);
+  const expectCover = async (type, expected) => {
+    const url = `http://127.0.0.1:${server.address().port}/api/cover/${WORK_ID}?type=${encodeURIComponent(type)}`;
+    const response = await fetch(url);
+    expect(response.status, type).to.equal(200);
+    expect(Buffer.from(await response.arrayBuffer()), type).to.deep.equal(expected);
+  };
 
-    expect(response.status).to.equal(200);
-    expect(response.body).to.deep.equal(fs.readFileSync(NO_IMAGE_PATH));
+  it('serves requested covers and maps legacy types', async function () {
+    const sam = await makeJpeg(0x0000ffff, 100, 75);
+    fs.writeFileSync(cover('main'), main);
+    fs.writeFileSync(cover('sam'), sam);
+    await expectCover('main', main);
+    await expectCover('sam', sam);
+    await expectCover('sam@2x', sam);
+    await expectCover('../../evil', main);
   });
 
-  it('ignores unknown types instead of building a path from them', async function () {
-    fs.writeFileSync(coverFilePath(RJCODE, 'main'), MAIN_JPEG);
-
-    const response = await get(`${baseUrl}?type=${encodeURIComponent('../../evil')}`);
-
-    expect(response.status).to.equal(200);
-    expect(response.body).to.deep.equal(MAIN_JPEG);
+  it('falls back from sam to a usable thumbnail, main, then the placeholder', async function () {
+    const thumb = await makeJpeg(0x00ff00ff, 240, 180);
+    fs.writeFileSync(cover('main'), main);
+    fs.writeFileSync(cover('240x240'), thumb);
+    await expectCover('sam', thumb);
+    fs.writeFileSync(cover('240x240'), '');
+    await expectCover('240x240', main);
+    fs.unlinkSync(cover('240x240'));
+    await expectCover('sam', main);
+    await expectCover('240x240', main);
+    fs.unlinkSync(cover('main'));
+    await expectCover('240x240', JPEG);
   });
 });

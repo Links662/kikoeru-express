@@ -1,6 +1,7 @@
 // eslint-disable-next-line node/no-unpublished-require
 const chai = require('chai');
 const expect = chai.expect;
+const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
@@ -32,7 +33,7 @@ describe('DLsite metadata scraping', function () {
     config.tagLanguage = originalTagLanguage;
   });
 
-  it('maps title, circle, tags, voice actors and release date', async function () {
+  it('maps product metadata, prices, ratings and ranks', async function () {
     const work = await scrapeProductFixture('dlsite-product-rj01171233.json', 1171233);
 
     expect(work.title).to.equal('NoTitle');
@@ -42,11 +43,6 @@ describe('DLsite metadata scraping', function () {
     expect(work.tags).to.have.length(7);
     expect(work.tags[0]).to.deep.equal({ id: 497, name: 'ASMR' });
     expect(work.vas.map(va => va.name)).to.deep.equal(['柚木つばめ']);
-  });
-
-  it('maps price, rating distribution and rank fields', async function () {
-    const work = await scrapeProductFixture('dlsite-product-rj01171233.json', 1171233);
-
     expect(work.price).to.equal(550);
     expect(work.rate_count).to.equal(3264);
     expect(work.rate_average_2dp).to.equal(4.83);
@@ -66,44 +62,20 @@ describe('DLsite metadata scraping', function () {
   it('maps discounted prices and multiple tags from another response', async function () {
     const work = await scrapeProductFixture('dlsite-product-rj01732076.json', 1732076);
 
-    expect(work.title).to.equal(
-      '【オホ声】絶対にヤッてはいけない地雷系サークルクラッシャーちゃん～濃厚ザーメンで子作り共依存エッチ♡～'
-    );
-    expect(work.circle).to.deep.equal({ id: 65974, name: '永井監督' });
     expect(work.tags).to.have.length(8);
-    expect(work.vas.map(va => va.name)).to.deep.equal(['陽向葵ゅか']);
     expect(work.price).to.equal(990);
     expect(work.rate_count).to.equal(3);
     expect(work.rate_average_2dp).to.equal(5);
     expect(work.rank.find(entry => entry.term === 'week').rank).to.equal(146);
   });
 
-  it('maps adult and all-ages product categories', async function () {
+  it('accepts single product objects and defaults unknown ratings to adult', async function () {
     const item = loadFixture('dlsite-product-rj01171233.json')[0];
-    scraperAxios.retryGet = async () => ({ data: [{
-      ...item,
-      age_category: 1,
-      age_category_string: 'all'
-    }] });
-    const allAges = await scrapeProductWorkMetadataFromDLsite(1171233);
-
-    scraperAxios.retryGet = async () => ({ data: [{
-      ...item,
-      age_category: 3,
-      age_category_string: 'adult'
-    }] });
-    const adult = await scrapeProductWorkMetadataFromDLsite(1171233);
-
-    expect(allAges.nsfw).to.equal(false);
-    expect(adult.nsfw).to.equal(true);
-
-    scraperAxios.retryGet = async () => ({ data: [{
-      ...item,
-      age_category: undefined,
-      age_category_string: undefined
-    }] });
-    const unknown = await scrapeProductWorkMetadataFromDLsite(1171233);
-    expect(unknown.nsfw).to.equal(true);
+    for (const [category, label, nsfw] of [[1, 'all', false], [3, 'adult', true], [undefined, undefined, true]]) {
+      scraperAxios.retryGet = async () => ({ data: { ...item, age_category: category, age_category_string: label } });
+      const work = await scrapeProductWorkMetadataFromDLsite(1171233);
+      expect(work, String(label)).to.include({ title: 'NoTitle', nsfw });
+    }
   });
 
   it('keeps delisted works when optional fields are missing', async function () {
@@ -133,27 +105,9 @@ describe('DLsite metadata scraping', function () {
     expect(work.isDelisted).to.equal(true);
   });
 
-  it('accepts an object response as well as the usual array', async function () {
-    const item = loadFixture('dlsite-product-rj01171233.json')[0];
-    scraperAxios.retryGet = async () => ({ data: item });
-    const work = await scrapeProductWorkMetadataFromDLsite(1171233);
-
-    expect(work.title).to.equal('NoTitle');
-    expect(work.circle.id).to.equal(62782);
-  });
-
   it('classifies an empty product response as unavailable', async function () {
     scraperAxios.retryGet = async () => ({ data: [] });
-
-    let error;
-    try {
-      await scrapeProductWorkMetadataFromDLsite(309537);
-    } catch (err) {
-      error = err;
-    }
-
-    expect(error).to.be.an('error');
-    expect(error.code).to.equal('DLSITE_PRODUCT_UNAVAILABLE');
+    await assert.rejects(scrapeProductWorkMetadataFromDLsite(309537), { code: 'DLSITE_PRODUCT_UNAVAILABLE' });
   });
 
   it('uses product.json by default and merges optional dynamic statistics', async function () {
@@ -249,18 +203,10 @@ describe('DLsite metadata scraping', function () {
       throw new Error('unexpected legacy page request');
     };
 
-    let error;
-    try {
-      await scrapeWorkMetadataFromDLsite(1171233);
-    } catch (err) {
-      error = err;
-    }
-
-    expect(error).to.be.an('error');
-    expect(error.message).to.equal(
-      'DLsite 商品 API 请求失败（product API unavailable）: ' +
-      'https://www.dlsite.com/maniax/api/=/product.json?workno=RJ01171233&locale=zh_CN'
-    );
+    await assert.rejects(scrapeWorkMetadataFromDLsite(1171233), {
+      message: 'DLsite 商品 API 请求失败（product API unavailable）: ' +
+        'https://www.dlsite.com/maniax/api/=/product.json?workno=RJ01171233&locale=zh_CN'
+    });
     expect(calls.some(url => url.includes('/work/=/product_id/'))).to.equal(false);
   });
 

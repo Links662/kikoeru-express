@@ -29,6 +29,10 @@ const createHarness = () => {
   };
 };
 
+const scanSummary = succeeded => createScanTaskSummary([
+  createScanStageResult('scan', { succeeded, skipped: 0, failed: 0, pending: 0 })
+]);
+
 describe('scan progress reporter', function () {
   it('moves a failed task into failed tasks when it finishes', function () {
     const { events, reporter } = createHarness();
@@ -40,47 +44,39 @@ describe('scan progress reporter', function () {
       'SCAN_TASKS',
       'SCAN_FAILED_TASKS'
     ]);
-    const failedEvent = events[events.length - 1];
+    const failedEvent = events.at(-1);
     expect(failedEvent.payload.failedTasks[0]).to.include({
       workId: 1731224,
       result: 'failed'
     });
   });
 
-  it('creates a work task automatically when one was not started', function () {
+  it('creates a task on first progress and retains its logs after completion', function () {
     const { events, reporter } = createHarness();
 
     reporter.forWork(1731224).progress('处理进度更新');
 
-    const taskEvent = events[events.length - 1];
+    const taskEvent = events.at(-1);
     expect(taskEvent.event).to.equal('SCAN_TASKS');
-    expect(taskEvent.payload.tasks[0].logs[0].message)
-      .to.equal('[RJ01731224] 处理进度更新');
-  });
-
-  it('keeps completed work logs available after the work finishes', function () {
-    const { events, reporter } = createHarness();
-
-    reporter.startTask(1731224);
-    reporter.forWork(1731224).progress('正在处理');
+    const message = taskEvent.payload.tasks[0].logs[0].message;
+    expect(message).to.equal('[RJ01731224] 处理进度更新');
     reporter.finishTask(1731224, 'updated');
-
-    const completedEvent = events[events.length - 1];
+    const completedEvent = events.at(-1);
     expect(completedEvent.event).to.equal('SCAN_COMPLETED_TASKS');
     expect(completedEvent.payload.completedTasks[0]).to.include({
       workId: 1731224,
       result: 'updated'
     });
     expect(completedEvent.payload.completedTasks[0].logs[0].message)
-      .to.equal('[RJ01731224] 正在处理');
+      .to.equal(message);
   });
 
-  it('records a result with an automatically formatted work label', function () {
+  it('formats default and custom results with a single work label', function () {
     const { events, reporter } = createHarness();
 
     reporter.recordResult(1731224, 'updated', 3);
 
-    const resultEvent = events[events.length - 1];
+    const resultEvent = events.at(-1);
     expect(resultEvent.event).to.equal('SCAN_RESULTS');
     expect(resultEvent.payload.results[0]).to.include({
       workId: 1731224,
@@ -93,20 +89,9 @@ describe('scan progress reporter', function () {
       workId: 1731224,
       message: '[RJ01731224] 更新成功'
     });
-  });
 
-  it('formats custom result details without duplicating the work label', function () {
-    const { events, reporter } = createHarness();
-
-    reporter.recordResult(
-      1731224,
-      'failed',
-      1,
-      '扫描中文字幕失败: 模拟错误'
-    );
-
-    const resultEvent = events[events.length - 1];
-    expect(resultEvent.payload.results[0].log.message)
+    reporter.recordResult(1731224, 'failed', 1, '扫描中文字幕失败: 模拟错误');
+    expect(events.at(-1).payload.results.at(-1).log.message)
       .to.equal('[RJ01731224] 扫描中文字幕失败: 模拟错误');
   });
 
@@ -123,14 +108,7 @@ describe('scan progress reporter', function () {
 
   it('adds the result section and summary to the main log timeline', function () {
     const { events, consoleLines, reporter } = createHarness();
-    const summary = createScanTaskSummary([
-      createScanStageResult('scan', {
-        succeeded: 1,
-        skipped: 0,
-        failed: 0,
-        pending: 0
-      })
-    ]);
+    const summary = scanSummary(1);
 
     reporter.finish(summary);
 
@@ -165,14 +143,7 @@ describe('scan progress reporter', function () {
 
   it('reports no changes without listing zero counters', function () {
     const { consoleLines, reporter } = createHarness();
-    const summary = createScanTaskSummary([
-      createScanStageResult('scan', {
-        succeeded: 0,
-        skipped: 0,
-        failed: 0,
-        pending: 0
-      })
-    ]);
+    const summary = scanSummary(0);
 
     reporter.finish(summary);
 
@@ -187,7 +158,7 @@ describe('scan progress reporter', function () {
     reporter.recordResult(1731224, 'updated', 1);
     reporter.initState();
 
-    const initEvent = events[events.length - 1];
+    const initEvent = events.at(-1);
     expect(initEvent.event).to.equal('SCAN_INIT_STATE');
     expect(Object.keys(initEvent.payload).sort()).to.deep.equal([
       'completedTasks',

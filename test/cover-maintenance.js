@@ -14,7 +14,6 @@ const {
   isUsableCoverFile,
   readCoverOrigin,
   markCoverAsGenerated,
-  getFileStamp,
   COVER_TYPES
 } = require('../filesystem/utils');
 const {
@@ -34,12 +33,10 @@ const originalRetryGet = scraperAxios.retryGet;
 const makeJpeg = (color, width, height) => new Jimp(width, height, color).getBufferAsync(Jimp.MIME_JPEG);
 
 // 打桩 DLsite 图片下载：download 为 null 时模拟失败
-let download = null;
 const stubDownload = (buffer) => {
-  download = buffer;
   scraperAxios.retryGet = async () => {
-    if (!download) throw new Error('模拟下载失败');
-    return { status: 200, data: Readable.from([download]), config: {} };
+    if (!buffer) throw new Error('模拟下载失败');
+    return { status: 200, data: Readable.from([buffer]), config: {} };
   };
 };
 
@@ -65,7 +62,6 @@ describe('cover maintenance', function () {
     config.coverUpgradeTypes = originalUpgradeTypes;
     config.coverUpgradeIntervalDays = originalUpgradeInterval;
     scraperAxios.retryGet = originalRetryGet;
-    download = null;
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -75,142 +71,59 @@ describe('cover maintenance', function () {
     }
   };
 
-  describe('origin marker', function () {
-    it('survives inside the jpeg without breaking it', async function () {
-      writeCovers(['main']);
-      const before = fs.readFileSync(coverFilePath(RJCODE, 'main'));
-      const meta = { from: 'main', mainSize: 123, mainMtime: 456, at: 789, tried: null };
-
-      await markCoverAsGenerated(coverFilePath(RJCODE, 'main'), meta);
-
-      const after = fs.readFileSync(coverFilePath(RJCODE, 'main'));
-      // 标记只往文件头插一个注释段，图像数据原样保留（所以画质不受影响）
-      expect(after.length).to.be.greaterThan(before.length);
-      expect(after.subarray(after.indexOf(before.subarray(2)))).to.deep.equal(before.subarray(2));
-      expect(readCoverOrigin(coverFilePath(RJCODE, 'main'))).to.deep.equal(meta);
-
-      const image = await Jimp.read(coverFilePath(RJCODE, 'main'));
-      expect(`${image.bitmap.width}x${image.bitmap.height}`).to.equal('560x420');
-      expect(isUsableCoverFile(coverFilePath(RJCODE, 'main'))).to.equal(true);
-    });
-
-    it('does not stack up when written twice', async function () {
-      writeCovers(['main']);
-      const meta = { from: 'main', mainSize: 1, mainMtime: 2, at: 3, tried: null };
-
-      await markCoverAsGenerated(coverFilePath(RJCODE, 'main'), meta);
-      await markCoverAsGenerated(coverFilePath(RJCODE, 'main'), Object.assign({}, meta, { tried: 99 }));
-
-      const marked = fs.readFileSync(coverFilePath(RJCODE, 'main'));
-      const marker = Buffer.from('kikoeru-origin:');
-      // 只应存在一个标记段
-      expect(marked.indexOf(marker, marked.indexOf(marker) + 1)).to.equal(-1);
-      expect(readCoverOrigin(coverFilePath(RJCODE, 'main')).tried).to.equal(99);
-    });
+  it('updates one origin marker without altering JPEG data', async function () {
+    writeCovers(['main']);
+    const file = coverFilePath(RJCODE, 'main');
+    const meta = { from: 'main', mainSize: 123, mainMtime: 456, at: 789, tried: null };
+    await markCoverAsGenerated(file, meta);
+    await markCoverAsGenerated(file, { ...meta, tried: 99 });
+    const marked = fs.readFileSync(file);
+    const marker = Buffer.from('kikoeru-origin:');
+    expect(marked.indexOf(marker)).to.be.greaterThan(0);
+    expect(marked.lastIndexOf(marker)).to.equal(marked.indexOf(marker));
+    expect(marked.subarray(2 - mainJpeg.length)).to.deep.equal(mainJpeg.subarray(2));
+    expect(readCoverOrigin(file)).to.deep.equal({ ...meta, tried: 99 });
+    const image = await Jimp.read(file);
+    expect(image.bitmap).to.include({ width: 560, height: 420 });
   });
 
-  describe('planCoverMaintenance', function () {
-    it('reports nothing to do when covers are downloaded originals', function () {
-      writeCovers();
-
-      expect(planCoverMaintenance(WORK_ID)).to.deep.equal({ missing: [], stale: [], upgradable: [] });
-    });
-
-    it('marks a locally generated cover as upgradable', async function () {
-      writeCovers();
-      await generateCoverFromMain(WORK_ID, 'sam');
-
-      expect(planCoverMaintenance(WORK_ID).upgradable).to.deep.equal(['sam']);
-      expect(readCoverOrigin(coverFilePath(RJCODE, 'sam')).from).to.equal('main');
-    });
-
-    it('waits out the retry interval before trying again', async function () {
-      writeCovers();
-      await generateCoverFromMain(WORK_ID, 'sam');
-      await markCoverAsGenerated(coverFilePath(RJCODE, 'sam'), {
-        from: 'main',
-        mainSize: getFileStamp(coverFilePath(RJCODE, 'main')).size,
-        mainMtime: getFileStamp(coverFilePath(RJCODE, 'main')).mtime,
-        at: Date.now(),
-        tried: Date.now()
-      });
-
-      expect(planCoverMaintenance(WORK_ID).upgradable).to.deep.equal([]);
-
-      await markCoverAsGenerated(coverFilePath(RJCODE, 'sam'), {
-        from: 'main',
-        mainSize: getFileStamp(coverFilePath(RJCODE, 'main')).size,
-        mainMtime: getFileStamp(coverFilePath(RJCODE, 'main')).mtime,
-        at: Date.now() - 30 * DAY,
-        tried: Date.now() - 8 * DAY
-      });
-
-      expect(planCoverMaintenance(WORK_ID).upgradable).to.deep.equal(['sam']);
-    });
-
-    it('regenerates covers whose source main has changed', async function () {
-      writeCovers();
-      await generateCoverFromMain(WORK_ID, 'sam');
-
-      // main 换成了另一张（大小/时间都变了）
-      fs.writeFileSync(coverFilePath(RJCODE, 'main'), await makeJpeg(0x00ff00ff, 480, 360));
-
-      const plan = planCoverMaintenance(WORK_ID);
-      expect(plan.stale).to.deep.equal(['sam']);
-      expect(plan.upgradable).to.deep.equal([]);
-    });
-
+  it('skips complete originals', async function () {
+    writeCovers();
+    expect(planCoverMaintenance(WORK_ID)).to.deep.equal({ missing: [], stale: [], upgradable: [] });
+    expect(await maintainCovers(WORK_ID)).to.equal('skipped');
   });
 
-  describe('maintainCovers', function () {
-    it('skips works whose covers need nothing', async function () {
-      writeCovers();
+  it('regenerates stale thumbnails locally after main changes', async function () {
+    writeCovers();
+    await generateCoverFromMain(WORK_ID, 'sam');
+    fs.writeFileSync(coverFilePath(RJCODE, 'main'), await makeJpeg(0x00ff00ff, 480, 360));
+    let requests = 0;
+    scraperAxios.retryGet = async () => { requests++; throw new Error('unexpected download'); };
+    expect(planCoverMaintenance(WORK_ID)).to.deep.include({ stale: ['sam'], upgradable: [] });
+    expect(await maintainCovers(WORK_ID)).to.equal('repaired');
+    expect(requests).to.equal(0);
+    const image = await Jimp.read(coverFilePath(RJCODE, 'sam'));
+    expect(image.bitmap).to.include({ width: 100, height: 75 });
+  });
 
-      expect(await maintainCovers(WORK_ID)).to.equal('skipped');
-    });
+  it('keeps generated covers on failure and upgrades only after the retry interval', async function () {
+    writeCovers();
+    await generateCoverFromMain(WORK_ID, 'sam');
+    const file = coverFilePath(RJCODE, 'sam');
+    expect(planCoverMaintenance(WORK_ID).upgradable).to.deep.equal(['sam']);
+    stubDownload(null);
+    expect(await maintainCovers(WORK_ID)).to.equal('skipped');
+    const origin = readCoverOrigin(file);
+    expect(origin.from).to.equal('main');
+    expect(origin.tried).to.be.a('number');
+    expect(isUsableCoverFile(file)).to.equal(true);
+    expect(planCoverMaintenance(WORK_ID).upgradable).to.deep.equal([]);
 
-    it('regenerates stale covers from main without using the network', async function () {
-      writeCovers();
-      await generateCoverFromMain(WORK_ID, 'sam');
-      fs.writeFileSync(coverFilePath(RJCODE, 'main'), await makeJpeg(0x00ff00ff, 480, 360));
-      stubDownload(null);
-
-      expect(await maintainCovers(WORK_ID)).to.equal('repaired');
-
-      const image = await Jimp.read(coverFilePath(RJCODE, 'sam'));
-      expect(`${image.bitmap.width}x${image.bitmap.height}`).to.equal('100x75');
-    });
-
-    it('keeps the generated cover and remembers the attempt when the upgrade fails', async function () {
-      writeCovers();
-      await generateCoverFromMain(WORK_ID, 'sam');
-      stubDownload(null);
-
-      expect(await maintainCovers(WORK_ID)).to.equal('skipped');
-
-      const origin = readCoverOrigin(coverFilePath(RJCODE, 'sam'));
-      expect(origin.tried).to.be.a('number');
-      expect(isUsableCoverFile(coverFilePath(RJCODE, 'sam'))).to.equal(true);
-    });
-
-    it('replaces the generated cover with the DLsite original once the download works', async function () {
-      writeCovers();
-      await generateCoverFromMain(WORK_ID, 'sam');
-      // 上次尝试已经是 8 天前
-      await markCoverAsGenerated(coverFilePath(RJCODE, 'sam'), Object.assign(
-        {},
-        readCoverOrigin(coverFilePath(RJCODE, 'sam')),
-        { tried: Date.now() - 8 * DAY }
-      ));
-      stubDownload(samJpeg);
-
-      expect(await maintainCovers(WORK_ID)).to.equal('upgraded');
-
-      expect(fs.readFileSync(coverFilePath(RJCODE, 'sam'))).to.deep.equal(samJpeg);
-      // 换成原图后标记消失，之后不会再被当成降级图
-      expect(readCoverOrigin(coverFilePath(RJCODE, 'sam'))).to.equal(null);
-      expect(planCoverMaintenance(WORK_ID).upgradable).to.deep.equal([]);
-    });
-
+    await markCoverAsGenerated(file, { ...origin, tried: Date.now() - 8 * DAY });
+    stubDownload(samJpeg);
+    expect(await maintainCovers(WORK_ID)).to.equal('upgraded');
+    expect(fs.readFileSync(file)).to.deep.equal(samJpeg);
+    expect(readCoverOrigin(file)).to.equal(null);
+    expect(planCoverMaintenance(WORK_ID).upgradable).to.deep.equal([]);
   });
 });

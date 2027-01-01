@@ -1,107 +1,41 @@
-// eslint-disable-next-line node/no-unpublished-require
-const chai = require('chai');
-const expect = chai.expect;
-const fs = require('fs');
-const path = require('path');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { promisify } = require('node:util');
 const sqlite3 = require('sqlite3');
 
-const dropMigrationPath = path.join(
-  __dirname,
-  '../db-migrations/20261231_drop_user_settings.sql'
-);
-const userSettingsMigrationPath = path.join(
-  __dirname,
-  '../db-migrations/20261230_add_user_settings.sql'
-);
-
-const exec = (database, sql) => new Promise((resolve, reject) => {
-  database.exec(sql, err => err ? reject(err) : resolve());
-});
-
-const all = (database, sql) => new Promise((resolve, reject) => {
-  database.all(sql, (err, rows) => err ? reject(err) : resolve(rows));
-});
-
-const tableNames = async database => {
-  const rows = await all(
-    database,
-    "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
-  );
-  return rows.map(row => row.name);
-};
+const migration = name => fs.readFileSync(path.join(__dirname, '../db-migrations', name), 'utf8');
 
 describe('drop legacy user settings table migration', function () {
-  it('drops t_user_setting after the per-user migration, keeps other tables and is idempotent', async function () {
+  it('is safe before creation, after personal settings migration and on rerun', async function () {
     const database = new sqlite3.Database(':memory:');
-
+    const exec = promisify(database.exec.bind(database));
+    const all = promisify(database.all.bind(database));
+    const tables = async () => (await all("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"))
+      .map(row => row.name);
+    const drop = migration('20261231_drop_user_settings.sql');
     try {
-      await exec(database, `
-        CREATE TABLE t_user (
-          name TEXT PRIMARY KEY,
-          password TEXT NOT NULL,
-          group_name TEXT NOT NULL,
-          disabled INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE t_app_setting (
-          key TEXT PRIMARY KEY,
-          value TEXT NOT NULL,
-          updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-        INSERT INTO t_user (name, password, group_name) VALUES
-          ('admin', 'hash-admin', 'administrator'),
-          ('alice', 'hash-alice', 'user');
-        INSERT INTO t_app_setting (key, value) VALUES
-          ('pageSize', '12'),
-          ('listPageSize', '50'),
-          ('recentCount', '20'),
-          ('rewindSeekTime', '5'),
-          ('forwardSeekTime', '30'),
-          ('tagLanguage', '"zh-cn"');
+      await exec('CREATE TABLE t_app_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);');
+      await exec(drop);
+      assert.deepEqual(await tables(), ['t_app_setting']);
+      await exec(`
+        CREATE TABLE t_user (name TEXT PRIMARY KEY);
+        INSERT INTO t_user VALUES ('admin'), ('alice');
+        INSERT INTO t_app_setting VALUES
+          ('pageSize', '12'), ('listPageSize', '50'), ('recentCount', '20'),
+          ('rewindSeekTime', '5'), ('forwardSeekTime', '30'), ('tagLanguage', '"zh-cn"');
       `);
-
-      await exec(database, fs.readFileSync(userSettingsMigrationPath, 'utf8'));
-      expect(await tableNames(database)).to.include('t_user_setting');
-
-      const dropSql = fs.readFileSync(dropMigrationPath, 'utf8');
-      await exec(database, dropSql);
-
-      const tablesAfterDrop = await tableNames(database);
-      expect(tablesAfterDrop).to.not.include('t_user_setting');
-      expect(tablesAfterDrop).to.include.members(['t_user', 't_app_setting']);
-
-      const users = await all(database, 'SELECT name FROM t_user ORDER BY name');
-      expect(users).to.deep.equal([{ name: 'admin' }, { name: 'alice' }]);
-      const tagLanguage = await all(
-        database,
-        "SELECT value FROM t_app_setting WHERE key = 'tagLanguage'"
-      );
-      expect(tagLanguage).to.deep.equal([{ value: '"zh-cn"' }]);
-      const foreignKeyErrors = await all(database, 'PRAGMA foreign_key_check');
-      expect(foreignKeyErrors).to.deep.equal([]);
-
-      // 再次执行不应该报错。
-      await exec(database, dropSql);
-      expect((await tableNames(database))).to.not.include('t_user_setting');
+      await exec(migration('20261230_add_user_settings.sql'));
+      assert.equal((await all('SELECT * FROM t_user_setting')).length, 10);
+      for (let run = 0; run < 2; run++) {
+        await exec(drop);
+        assert.deepEqual(await tables(), ['t_app_setting', 't_user']);
+      }
+      assert.deepEqual(await all('SELECT name FROM t_user ORDER BY name'), [{ name: 'admin' }, { name: 'alice' }]);
+      assert.deepEqual(await all('SELECT * FROM t_app_setting'), [{ key: 'tagLanguage', value: '"zh-cn"' }]);
+      assert.deepEqual(await all('PRAGMA foreign_key_check'), []);
     } finally {
-      await new Promise(resolve => database.close(resolve));
-    }
-  });
-
-  it('is safe when t_user_setting was never created', async function () {
-    const database = new sqlite3.Database(':memory:');
-
-    try {
-      await exec(database, `
-        CREATE TABLE t_app_setting (
-          key TEXT PRIMARY KEY,
-          value TEXT NOT NULL,
-          updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-      `);
-      await exec(database, fs.readFileSync(dropMigrationPath, 'utf8'));
-      expect(await tableNames(database)).to.deep.equal(['t_app_setting']);
-    } finally {
-      await new Promise(resolve => database.close(resolve));
+      await promisify(database.close.bind(database))();
     }
   });
 });

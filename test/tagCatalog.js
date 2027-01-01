@@ -29,7 +29,7 @@ describe('tag catalog persistence', function () {
     await knex.destroy();
   });
 
-  it('inserts new tags and updates all localized names', async function () {
+  it('updates supplied translations and preserves omitted languages on the next sync', async function () {
     await knex('t_tag').insert({ id: 14, name: '旧标签' });
     await knex('t_tag_translation').insert([
       { id: 14, locale: 'ja-jp', name: '旧标签' },
@@ -57,25 +57,9 @@ describe('tag catalog persistence', function () {
       .to.deep.equal({ count: 3 });
     expect((await knex('t_tag').where('id', 14).first()).name).to.equal('情侣');
     expect(await knex('t_tag').where('id', 497).first()).to.equal(undefined);
-  });
 
-  it('keeps a previous translation when a later catalog omits that language', async function () {
-    await knex('t_tag').insert({ id: 14, name: '旧标签' });
-    await knex('t_tag_translation').insert([
-      { id: 14, locale: 'ja-jp', name: '旧标签' },
-      { id: 14, locale: 'zh-tw', name: '舊譯名' }
-    ]);
-
-    await upsertTagCatalog([
-      { id: 14, locale: 'ja-jp', name: '恋人同士' },
-      { id: 14, locale: 'zh-cn', name: '情侣' }
-    ], knex);
-
-    expect(await knex('t_tag_translation').where('id', 14).orderBy('locale').select('locale', 'name'))
-      .to.deep.equal([
-        { locale: 'ja-jp', name: '恋人同士' },
-        { locale: 'zh-cn', name: '情侣' },
-        { locale: 'zh-tw', name: '舊譯名' }
-      ]);
+    await upsertTagCatalog([{ id: 14, locale: 'ja-jp', name: '新訳' }], knex);
+    expect(await knex('t_tag_translation').where('id', 14).orderBy('locale').pluck('name'))
+      .to.deep.equal(['新訳', '情侣', '情侶/戀人']);
   });
 });

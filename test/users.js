@@ -1,5 +1,4 @@
-// eslint-disable-next-line node/no-unpublished-require
-const expect = require('chai').expect;
+const assert = require('node:assert/strict');
 const createKnex = require('knex');
 const { updateUser, getUserWithPassword } = require('../database/db');
 
@@ -32,78 +31,32 @@ describe('user updates', function () {
     await database.destroy();
   });
 
-  it('changes only the group and preserves the password', async function () {
-    const result = await updateUser({ name: 'listener', group: 'administrator' }, database);
-    const user = await database('t_user').where('name', 'listener').first();
-
-    expect(result.groupChanged).to.equal(true);
-    expect(result.passwordChanged).to.equal(false);
-    expect(user.group).to.equal('administrator');
-    expect(user.password).to.equal('hash-c');
-  });
-
-  it('changes the password without touching the group', async function () {
-    const result = await updateUser({ name: 'listener', password: 'new-hash' }, database);
-    const user = await database('t_user').where('name', 'listener').first();
-
-    expect(result.groupChanged).to.equal(false);
-    expect(result.passwordChanged).to.equal(true);
-    expect(user.group).to.equal('user');
-    expect(user.password).to.equal('new-hash');
-  });
-
-  it('changes the group and password together', async function () {
-    const result = await updateUser({
-      name: 'listener',
-      group: 'administrator',
-      password: 'new-hash'
-    }, database);
-    const user = await database('t_user').where('name', 'listener').first();
-
-    expect(result.groupChanged).to.equal(true);
-    expect(result.passwordChanged).to.equal(true);
-    expect(user.group).to.equal('administrator');
-    expect(user.password).to.equal('new-hash');
-  });
-
-  it('reads the stored password hash for credential checks', async function () {
-    const user = await getUserWithPassword('listener', database);
-
-    expect(user).to.include({
-      name: 'listener',
-      password: 'hash-c',
-      group: 'user'
-    });
-    expect(await getUserWithPassword('missing-user', database)).to.equal(undefined);
-  });
-
-  it('keeps the built-in admin in the administrator group', async function () {
-    let error;
-    try {
-      await updateUser({ name: 'admin', group: 'user' }, database);
-    } catch (err) {
-      error = err;
+  it('persists only the requested fields and reports which changed', async function () {
+    const name = 'listener';
+    let expected = { group: 'user', password: 'hash-c' };
+    for (const patch of [{ group: 'administrator' }, { password: 'new-hash' }, { group: 'user', password: 'both' }]) {
+      const result = await updateUser({ name, ...patch }, database);
+      assert.equal(result.groupChanged, 'group' in patch);
+      assert.equal(result.passwordChanged, 'password' in patch);
+      expected = { ...expected, ...patch };
+      const { group, password } = await database('t_user').where({ name }).first();
+      assert.deepEqual({ group, password }, expected);
     }
-
-    expect(error).to.be.an('error');
-    expect(error.status).to.equal(403);
-    const user = await database('t_user').where('name', 'admin').first();
-    expect(user.group).to.equal('administrator');
   });
 
-  it('does not demote the last enabled administrator', async function () {
-    await database('t_user').whereIn('name', ['admin-b', 'admin']).del();
+  it('reads the stored password hash only for existing accounts', async function () {
+    const { name, password, group } = await getUserWithPassword('listener', database);
+    assert.deepEqual({ name, password, group }, { name: 'listener', password: 'hash-c', group: 'user' });
+    assert.equal(await getUserWithPassword('missing-user', database), undefined);
+  });
 
-    let error;
-    try {
-      await updateUser({ name: 'admin-a', group: 'user' }, database);
-    } catch (err) {
-      error = err;
-    }
-
-    expect(error).to.be.an('error');
-    expect(error.status).to.equal(403);
-    const user = await database('t_user').where('name', 'admin-a').first();
-    expect(user.group).to.equal('administrator');
+  it('protects the built-in admin and the last enabled administrator', async function () {
+    const rejectDemotion = async name => {
+      await assert.rejects(updateUser({ name, group: 'user' }, database), { status: 403 });
+      assert.equal((await database('t_user').where({ name }).first()).group, 'administrator');
+    };
+    await rejectDemotion('admin');
+    await database('t_user').whereIn('name', ['admin-b', 'admin']).update({ disabled: 1 });
+    await rejectDemotion('admin-a');
   });
 });
