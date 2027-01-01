@@ -54,10 +54,7 @@ const applyWorkFilters = (query, { nsfw, subtitle } = {}) => {
   return query
 }
 
-/**
- * 给 Error 挂上 HTTP 状态码，路由层直接用它决定响应码，
- * 不用再靠匹配错误文案来判断是哪种失败。
- */
+// 路由按状态码处理错误，不依赖错误文案。
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
 /**
@@ -259,8 +256,6 @@ const updateWorkSubtitle = (id, subtitle) => knex('t_work')
  * @param {String} username 'admin' or other usernames for current user
  */
 const getWorkMetadata = async (id, username) => {
-  // TODO: do this all in a single transaction?
-
     const ratingSubQuery = knex('t_review')
     .select(['t_review.work_id', 't_review.rating', 't_review.review_text AS reviewText', 't_review.progress', knex.raw('strftime(\'%Y-%m-%d %H:%M:%S\', t_review.updated_at, \'localtime\') AS updatedAt'), 't_review.user_name'])
     .join('t_work', 't_work.id', 't_review.work_id')
@@ -393,7 +388,8 @@ const cleanupOrphanEntities = async (trx) => {
 
 /**
  * Removes a work and then its orphaned circles, tags & VAs from the database.
- * @param {Integer} id Work id.
+ * @param {number} id 作品 ID
+ * @param {Object} trx 当前 Knex 事务
  */
 const removeWork = async (id, trx) => {
     const circle = await trx('t_work').select('circle_id').where('id', '=', id).first();
@@ -497,12 +493,15 @@ const applyWorkConditions = (query, {
 };
 
 /**
- * Returns list of works matching all provided condition groups.
- * @param {Array} circleIds Circle IDs. Multiple values are ORed.
- * @param {Array} tagIds Tag IDs. Multiple values are ORed.
- * @param {Array} vaIds VA IDs. Multiple values are ORed.
- * @param {String} keyword Free-text keyword.
- * @param {String} username Include this user's rating, progress and note.
+ * 同类条件取并集，不同类别取交集。
+ * @param {Object} [filters]
+ * @param {Array} [filters.circleIds]
+ * @param {Array} [filters.tagIds]
+ * @param {Array} [filters.vaIds]
+ * @param {string} [filters.keyword]
+ * @param {string} [filters.username] 附带该用户的评分、进度和短评
+ * @param {boolean} [filters.nsfw]
+ * @param {boolean} [filters.subtitle]
  */
 const getWorksByConditions = ({
   circleIds = [],
@@ -562,7 +561,7 @@ const getWorkConditionLabels = async ({ circleIds = [], tagIds = [], vaIds = [] 
 
 /**
  * 获取所有社团/标签/声优的元数据列表
- * @param {Starting} field ['circle', 'tag', 'va'] 中的一个
+ * @param {'circle'|'tag'|'va'} field
  */
 const getLabels = (field) => {
   if (field === 'circle') {
@@ -656,8 +655,7 @@ const getLabelsPage = async ({
 };
 
 /**
- * 将 DLsite 标签目录合并到 t_tag。
- * tags 为 { id, locale, name } 形式的翻译行。
+ * 按 (id, locale) 更新 t_tag_translation，再按当前语言同步 t_tag 名称。
  */
 const upsertTagCatalog = async (tags, database = knex) => {
   if (!Array.isArray(tags)) throw new Error('标签目录格式无效');
@@ -832,11 +830,7 @@ const createUser = user => knex.transaction(trx => trx('t_user')
   }));
 
 /**
- * 修改用户密码和 / 或用户组。
- *
- * 把最后一个已启用管理员改成普通用户会让管理后台无人可进，
- * 因此降级管理员时和禁用 / 删除接口使用同一套保护规则。
- *
+ * 修改密码或用户组，降级时必须保留至少一名已启用的管理员。
  * @param {Object} changes 待修改字段
  * @param {String} changes.name 用户名
  * @param {String} [changes.password] 已哈希的新密码
@@ -917,12 +911,8 @@ const countEnabledAdministrators = (trx = knex) => trx('t_user')
   .then(res => Number(res.count));
 
 /**
- * 启用 / 禁用账号。禁用后该账号不能登录，已签发的 token 也会立刻失效
- * （见 api.js 里的账号状态校验），但不会删除它的评语、收藏和历史记录。
- *
- * 内置的 admin 账号同样可以禁用，这是它唯一的“下线”方式 —— 删除接口会拒绝
- * 删除 admin。为避免把管理后台彻底锁死，这里始终要求至少留一个已启用的管理员。
- *
+ * 禁用后鉴权会拒绝该账号的请求，但保留用户数据。内置 admin 也可禁用。
+ * 必须保留至少一名已启用的管理员。
  * @param {String} name 用户名
  * @param {Boolean} disabled true 表示禁用
  */
@@ -950,13 +940,8 @@ const setUserDisabled = (name, disabled) => knex.transaction(async (trx) => {
 });
 
 /**
- * 删除用户
- *
- * 两条限制：内置的 admin 账号不允许删除（要下线它请用「禁用」），
- * 删除后必须至少留下一个已启用的管理员账号，避免管理后台无人能进。
- *
- * 删除会级联清掉该账号的评语 / 收藏 / 历史记录（外键 ON DELETE CASCADE）。
- *
+ * 禁止删除内置 admin 或最后一名已启用的管理员。
+ * 删除账号会级联删除其评语、收藏和历史记录。
  * @param {String[]} names 用户名列表
  */
 const deleteUser = names => knex.transaction(async (trx) => {

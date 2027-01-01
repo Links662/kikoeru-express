@@ -6,9 +6,8 @@ const { config } = require('../config');
 const { formatRJLabel } = require('../utils/workId');
 
 /**
- * Returns list of playable tracks in a given folder. Track is an object
- * containing 'title', 'subtitle' and 'hash'.
- * @param {Number} id Work identifier. Currently, RJ/RE code.
+ * 按自然顺序列出音频和附件；排序后的索引参与生成曲目 hash。
+ * @param {number} id 作品 ID
  * @param {String} dir Work directory (absolute).
  */
 const getTrackList = (id, dir) => recursiveReaddir(dir)
@@ -54,13 +53,12 @@ const hasLrc = (tracks) => Array.isArray(tracks) && tracks.some((track) => {
 });
 
 /**
- * 转换成树状结构
- * @param {Array} tracks 
+ * 分两遍建树，保证每层的目录排在文件前。
+ * @param {Array} tracks
  */
 const toTree = (tracks) => {
   const tree = [];
 
-  // 插入文件夹
   tracks.forEach(track => {
     let fatherFolder = tree;
     const paths = track.subtitle ? track.subtitle.split(path.sep) : [];
@@ -77,7 +75,6 @@ const toTree = (tracks) => {
     });
   });
 
-  // 插入文件
   tracks.forEach(track => {
     let fatherFolder = tree;
     const paths = track.subtitle ? track.subtitle.split(path.sep) : [];
@@ -132,9 +129,9 @@ const toTree = (tracks) => {
 };
 
 /**
- * 返回一个成员为指定根文件夹下所有包含 RJ 号的音声文件夹对象的数组，
- * 音声文件夹对象 { relativePath: '相对路径', rootFolderId: '根目录ID', id: '音声ID' }
- * @param {Object} rootFolder 根文件夹对象 { id: '根目录ID', name: '别名', path: '绝对路径', maxRecursionDepth: '最大递归深度' }
+ * 在深度限制内逐个产出 RJ 目录，命中后不再向下递归。
+ * @param {Object} rootFolder 根目录配置（id、path、maxRecursionDepth）
+ * @yields {{absolutePath: string, relativePath: string, rootFolderId: number, id: number}}
  */
 async function* getFolderList(rootFolder, current = '', depth = 0, callback = function () {} ) {
   const folders = await fs.promises.readdir(path.join(rootFolder.path, current));    
@@ -148,7 +145,6 @@ async function* getFolderList(rootFolder, current = '', depth = 0, callback = fu
     // eslint-disable-next-line no-await-in-loop
       if ((await fs.promises.stat(absolutePath)).isDirectory()) {
           if (folder.match(/RJ\d+/)) {
-            // Found a work folder, don't go any deeper.
             yield {
               absolutePath,
               relativePath,
@@ -156,7 +152,6 @@ async function* getFolderList(rootFolder, current = '', depth = 0, callback = fu
               id: parseInt(folder.match(/RJ(\d+)/)[1])
             };
           } else if (depth + 1 < maxRecursionDepth) {
-            // 若文件夹名称中不含有RJ号，就进入该文件夹内部
             yield* getFolderList(rootFolder, relativePath, depth + 1, callback);
           }
         }
@@ -175,26 +170,20 @@ async function* getFolderList(rootFolder, current = '', depth = 0, callback = fu
   }
 }
 
-// 封面资源：main（必需，DLsite 的 560x420 原图）和两张缩略图。
-//   240x240  DLsite 的 240x240 就是 main 的等比缩放（实测 560x420 -> 240x180），
-//            本地生成的结果与 DLsite 一致，可以离线自愈
-//   sam      原图的等比缩略图（保留原图比例：100x100 / 100x75 / ...），DLsite 仍在提供，
-//            由 main 派生只能得到 4:3 版本（丢掉原图上下部分），所以优先下载，本地生成只作兜底
-// 360x360 已废弃：不再下载/生成，只在删除工作时清理，并在路由里兼容旧客户端
+// 240x240 可从 main 等比生成；sam 优先下载，避免受 main 裁切影响。
+// 360x360 仅用于清理旧文件和兼容旧请求。
 const COVER_TYPES = ['main', 'sam', '240x240'];
 const LEGACY_COVER_TYPES = ['360x360'];
 
 /**
  * 封面文件的绝对路径.
  * @param {Number|String} id work id
- * @param {String} type 'main' or '240x240'
+ * @param {'main'|'sam'|'240x240'|'360x360'} type
  */
 const coverFilePath = (id, type) => path.join(config.coverFolderDir, `${formatRJLabel(id)}_img_${type}.jpg`);
 
 /**
- * 判断封面文件是否可用：存在、非空、且确实是 JPEG。
- * 下载中途断流会在磁盘上留下 0 字节 / 截断的文件，DLsite 被拦截时还可能返回 HTML 错误页，
- * 只判断「文件是否存在」会把这些坏文件当成有效封面，导致它们永远不会被重新下载或生成。
+ * 只检查 JPEG 文件头，排除空文件和 HTML 错误页，不保证图片完整。
  * @param {String} filePath 封面绝对路径
  */
 const isUsableCoverFile = (filePath) => {
@@ -215,12 +204,7 @@ const isUsableCoverFile = (filePath) => {
   }
 };
 
-/**
- * 封面来源标记：写在图片自带的 JPEG 注释段（COM，0xFFFE）里，用来记住
- * 「这张图是本地由 main 生成的降级版」，扫描时才有依据把它换回 DLsite 的原图。
- * 放进图片本身而不是边车文件，是为了拷库 / 搬目录 / 只备份 covers 时标记不会和图片失散
- * —— 标记一失散，那张降级图就再也不会被修复了。
- */
+// 用 JPEG COM 段标记本地生成的降级封面，迁移文件后仍可识别并升级。
 const ORIGIN_MARKER_PREFIX = 'kikoeru-origin:';
 // 标记只可能出现在文件头（我们把段插在 SOI 之后），不必读整个文件
 const ORIGIN_SCAN_BYTES = 4096;
@@ -344,14 +328,10 @@ const deleteCoverImageFromDisk = async (id) => {
 };
 
 /**
- * Saves cover image to disk.
- * 用 'finish'（数据全部写完）而不是 'close' 判定成功：响应体中途断流时 'close' 一样会触发，
- * 会把半个文件当成下载成功。先写 .part 再改名，同理避免半成品出现在正式路径上。
- * 改名之前先校验一遍：DLsite 被拦截时可能返回 200 + 一个 HTML 错误页，
- * 校验不过就直接失败，不会覆盖掉已经有用的封面。
- * @param {ReadableStream} stream Image data stream.
- * @param {Number|String} id work id
- * @param {String} type img type: 'main' or '240x240'.
+ * 断流也会触发 close；等 .part 写入 finish 且 JPEG 头校验通过后才替换正式封面。
+ * @param {import('node:stream').Readable} stream 图片数据流
+ * @param {number|string} id 作品 ID
+ * @param {'main'|'sam'|'240x240'} type
  */
 const saveCoverImageToDisk = (stream, id, type) => new Promise((resolve, reject) => {
   const finalPath = coverFilePath(id, type);

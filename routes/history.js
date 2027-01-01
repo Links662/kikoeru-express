@@ -18,12 +18,20 @@ const normalizeHistoryRecord = (history) => {
   };
 };
 
+const parseTime = value => {
+  if (typeof value === 'number') return value;
+  if (typeof value !== 'string' || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) return NaN;
+  return Number(value);
+};
+
 router.put('/',
   body('work_id').isInt(),
   body('file_index').isInt(),
   body('file_name').isString(),
-  body('play_time'),
-  body('total_time'),
+  body('total_time').customSanitizer(parseTime).custom(value => Number.isFinite(value) && value > 0),
+  body('play_time').customSanitizer(parseTime).custom((value, { req }) => (
+    Number.isFinite(value) && value >= 0 && value <= req.body.total_time
+  )),
   async (req, res) => {
     if (!isValidRequest(req, res)) return;
 
@@ -36,8 +44,9 @@ router.put('/',
       workId,
       fileIndex,
       req.body.file_name,
-      parseInt(req.body.play_time),
-      parseInt(req.body.total_time)
+      // 历史表按整秒存储，不足一秒的有效音频也需保留正时长。
+      Math.trunc(req.body.play_time),
+      Math.max(1, Math.trunc(req.body.total_time))
     );
 
     // 写入成功后只通知该账号，主界面的历史列表可以立即做增量更新。
