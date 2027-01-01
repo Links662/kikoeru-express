@@ -67,6 +67,46 @@ describe('scanner state', function () {
     expect(events.every(event => event.event === 'SCAN_STATE')).to.equal(true);
   });
 
+  it('converts nested worker fields only at the public broadcast boundary', function () {
+    const { state, workers, events } = createHarness();
+    const publicStates = [];
+    state.onPublicState(snapshot => publicStates.push(snapshot));
+    const source = { type: 'automation', automationId: 7 };
+    state.startScan('tags', source);
+    state.startScan('scan', { type: 'manual' });
+    const log = { id: 1, type: 'entry', level: 'error', timestamp: 0, workId: 42, message: 'workId: remain text' };
+    const work = { workId: 42, result: 'failed', logs: [log] };
+    const results = [{ workId: 42, result: 'failed', count: 1, log }];
+    workers[0].emit('message', {
+      event: 'SCAN_INIT_STATE',
+      payload: { tasks: [], failedTasks: [work], completedTasks: [], mainLogs: [log], results }
+    });
+    workers[0].emit('message', {
+      event: 'SCAN_FINISHED',
+      payload: { summary: { stages: [{ stage: 'tagTranslations', succeeded: 0, skipped: 0, failed: 1, pending: 0 }] } }
+    });
+
+    const dto = publicStates.at(-1);
+    const snapshot = state.getPublicState();
+    expect(dto).to.deep.equal(snapshot);
+    expect(dto).not.to.have.property('currentTask');
+    expect(dto.queue[0].source).to.deep.equal({ type: 'manual' });
+    expect(dto.current_task).to.include({
+      queued_at: '2026-11-29T12:00:00.000Z', started_at: '2026-11-29T12:00:00.000Z', finished_at: '2026-11-29T12:00:00.000Z'
+    });
+    expect(dto.current_task.source).to.deep.equal({ type: 'automation', automation_id: 7 });
+    const { workId, ...logFields } = log;
+    const logDto = { ...logFields, work_id: workId };
+    expect(dto.current_task.failed_tasks).to.deep.equal([{ work_id: 42, result: 'failed', logs: [logDto] }]);
+    expect(dto.current_task.main_logs).to.deep.equal([logDto]);
+    expect(dto.current_task.results).to.deep.equal([{ work_id: 42, result: 'failed', count: 1, log: logDto }]);
+    expect(dto.current_task.summary.stages[0].stage).to.equal('tag_translations');
+    const domainTask = events.at(-1).payload.currentTask;
+    expect(domainTask.source).to.deep.equal(source);
+    expect(domainTask.failedTasks).to.deep.equal([work]);
+    expect(domainTask.summary.stages[0].stage).to.equal('tagTranslations');
+  });
+
   it('stops only the current task and continues with queued tasks', function () {
     const harness = createHarness();
     harness.state.startScan('scan');

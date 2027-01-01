@@ -83,8 +83,8 @@ const toTree = (tracks) => {
       type: ATTACHMENT_TYPES.get(track.ext.toLowerCase()) || 'audio',
       hash: track.hash,
       title: track.title,
-      mediaStreamUrl: `/api/media/stream/${track.hash}`,
-      mediaDownloadUrl: `/api/media/download/${track.hash}`
+      media_stream_url: `/api/media/stream/${track.hash}`,
+      media_download_url: `/api/media/download/${track.hash}`
     });
   });
 

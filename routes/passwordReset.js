@@ -76,7 +76,7 @@ const renderPage = () => `<!DOCTYPE html>
     <h1>重置管理员密码</h1>
     <p class="hint">只在重置模式下可用。令牌是启动服务时打印在控制台里的那串随机字符；一次窗口只成功一次，重置完请重启服务（不要带 KIKOERU_PASSWORD_RESET）。其余账号请在重新登录后到后台用户管理里重置密码。</p>
     <label>用户名<input name="name" autocomplete="off" required minlength="5" /></label>
-    <label>新密码<input name="newPassword" type="password" required minlength="5" /></label>
+    <label>新密码<input name="new_password" type="password" required minlength="5" /></label>
     <label>一次性令牌<input name="token" autocomplete="off" required /></label>
     <button type="submit">重置密码</button>
   </form>
@@ -94,7 +94,7 @@ const renderPage = () => `<!DOCTYPE html>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: form.name.value,
-          newPassword: form.newPassword.value,
+          new_password: form.elements.new_password.value,
           token: form.token.value
         })
       }).then(function (response) {
@@ -139,7 +139,7 @@ router.post('/reset', async (req, res) => {
   }
 
   const name = body.name;
-  const newPassword = body.newPassword;
+  const newPassword = body.new_password;
 
   if (typeof name !== 'string' || name.length < MIN_LENGTH
     || typeof newPassword !== 'string' || newPassword.length < MIN_LENGTH) {

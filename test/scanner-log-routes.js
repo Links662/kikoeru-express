@@ -63,6 +63,8 @@ describe('scanner log routes', function () {
       '20261130.log'
     ]);
     expect(response.data.logs[0].date).to.equal('2026-12-01');
+    expect(response.data.logs[0]).to.have.keys('filename', 'date', 'size', 'updated_at');
+    expect(Number.isFinite(Date.parse(response.data.logs[0].updated_at))).to.equal(true);
   });
 
   it('returns one scan log as plain text without a download header', async function () {

@@ -22,12 +22,12 @@ const toBoolean = value => value === true || value === 'true' || value === 1 || 
 
 // 修改自己的密码：先校验当前密码，再写入新密码的哈希；不需要管理员权限。
 router.put('/password', [
-  body('currentPassword')
+  body('current_password')
     .isString()
     .withMessage('当前密码必须为字符串.')
     .notEmpty()
     .withMessage('当前密码不能为空.'),
-  body('newPassword')
+  body('new_password')
     .isString()
     .withMessage('新密码必须为字符串.')
     .isLength({ min: 5 })
@@ -39,19 +39,20 @@ router.put('/password', [
   }
 
   const username = getCurrentUsername(req);
+  const { current_password: currentPassword, new_password: newPassword } = req.body;
 
   try {
     const user = await db.getUserWithPassword(username);
     if (!user) {
       return res.status(404).send({ error: '用户不存在.' });
     }
-    if (!(await verifyPassword(req.body.currentPassword, user.password))) {
+    if (!(await verifyPassword(currentPassword, user.password))) {
       return res.status(422).send({ error: '当前密码不正确.' });
     }
 
     await db.updateUser({
       name: username,
-      password: await hashPassword(req.body.newPassword)
+      password: await hashPassword(newPassword)
     });
     res.set('Cache-Control', 'no-store');
     res.send({ message: '密码修改成功，请重新登录.' });
@@ -147,7 +148,7 @@ router.put('/user', [
       message: '用户信息修改成功.',
       self: isSelf,
       group: result.group,
-      groupChanged: result.groupChanged
+      group_changed: result.groupChanged
     });
   } catch (err) {
     sendDbError(res, next, err);

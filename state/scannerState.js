@@ -1,10 +1,11 @@
-const child_process = require('child_process');
+const childProcess = require('child_process');
 const path = require('path');
 const {
   createScanLogFilename,
   ensureScanLogDir
 } = require('../logging/scanLogFiles');
 const { SCANNER_ENTRY } = require('./scanDefinitions');
+const { SCAN_EVENTS, toScanStateDto } = require('../utils/scanDto');
 const {
   SCAN_TASK_SOURCE,
   SCAN_TASK_START_RESULT,
@@ -33,7 +34,7 @@ const {
  * 对外状态始终由这条队列生成，不单独保存快照。
  */
 const createScannerState = (options = {}) => {
-  const fork = options.fork || child_process.fork;
+  const fork = options.fork || childProcess.fork;
   const now = options.now || (() => new Date().toISOString());
   const output = options.console || console;
   const createLogFilePath = options.createLogFilePath || (task => {
@@ -61,7 +62,7 @@ const createScannerState = (options = {}) => {
   };
 
   const publishState = () => {
-    notify('SCAN_STATE', getScanState(queue));
+    notify(SCAN_EVENTS.SCAN_STATE, getScanState(queue));
   };
 
   const createQueuedTask = (kind, source) => {
@@ -270,6 +271,8 @@ const createScannerState = (options = {}) => {
 
   return {
     onEvent,
+    onPublicState: handler => onEvent((_event, state) => handler(toScanStateDto(state))),
+    getPublicState: () => toScanStateDto(getScanState(queue)),
     startScan,
     killScan,
     requestInitState,

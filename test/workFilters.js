@@ -2,12 +2,16 @@
 const chai = require('chai');
 const expect = chai.expect;
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const sqlite3 = require('sqlite3');
 const knexFactory = require('knex');
 
-const { applyWorkFilters, applyWorkConditions } = require('../database/db');
+const db = require('../database/db');
+const metadata = require('../routes/metadata');
+const { applyWorkFilters, applyWorkConditions } = db;
 
 const migrationPath = path.join(
   __dirname,
@@ -158,6 +162,50 @@ describe('work filters', function () {
     await check({ keyword: '3006' }, [300650]);
     await check({ keyword: '01731224' }, [1731224]);
     await check({ keyword: 'Episode 1731' }, [500]);
+  });
+});
+
+describe('catalogue HTTP query naming', function () {
+  it('accepts snake_case filters and rejects retired query names', async function () {
+    const original = {
+      getWorkConditionLabels: db.getWorkConditionLabels,
+      getWorksByConditions: db.getWorksByConditions,
+      getLabelsPage: db.getLabelsPage,
+      getRecentWorkIds: db.getRecentWorkIds
+    };
+    let parsed;
+    db.getWorkConditionLabels = async conditions => {
+      parsed = conditions;
+      return { circles: [], tags: [], vas: [] };
+    };
+    db.getWorksByConditions = () => { throw new Error('Invalid request reached work query'); };
+    db.getLabelsPage = async options => ({ items: [{ id: 2, favourite: 1, count: 5 }], currentPage: options.page, totalCount: 1 });
+    db.getRecentWorkIds = async () => new Map([['2', [42]]]);
+    const app = express();
+    app.use('/api', (req, res, next) => { req.user = { name: 'alice' }; next(); }, metadata);
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const url = `http://127.0.0.1:${server.address().port}/api`;
+      for (const suffix of ['/works?order=release', '/work-filter-labels?circleIds=1', '/tags?sortBy=count']) {
+        const response = await fetch(url + suffix);
+        assert.equal(response.status, 400);
+        await response.json();
+      }
+      assert.equal(parsed, undefined);
+      const filters = await fetch(`${url}/work-filter-labels?circle_ids=1&tag_ids=2&va_ids=3`);
+      assert.equal(filters.status, 200);
+      await filters.json();
+      assert.deepEqual(parsed, { circleIds: ['1'], tagIds: ['2'], vaIds: ['3'], keyword: '' });
+      const labels = await fetch(`${url}/tags?sort_by=count`);
+      assert.equal(labels.status, 200);
+      const result = await labels.json();
+      assert.deepEqual(result.items, [{ id: 2, favourite: true, count: 5, recent_works: [42] }]);
+      assert.deepEqual(Object.keys(result.pagination).sort(), ['current_page', 'page_size', 'total_count']);
+    } finally {
+      Object.assign(db, original);
+      await new Promise(resolve => server.close(resolve));
+    }
   });
 });
 

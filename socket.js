@@ -5,6 +5,7 @@ const { getUserState } = require('./database/db');
 const scannerState = require('./state/scannerState');
 const scanScheduler = require('./state/scanScheduler');
 const { SCAN_DEFINITIONS } = require('./state/scanDefinitions');
+const { SCAN_EVENTS, toAutomationUpdateDto } = require('./utils/scanDto');
 const { registerUserSocket, unregisterUserSocket } = require('./state/userSockets');
 
 const ADMIN_ROOM = 'administrator';
@@ -61,11 +62,15 @@ const initSocket = (server) => {
   }
 
   // 扫描进度只广播给管理员房间，普通用户不会收到管理后台的数据。
-  scannerState.onEvent((event, payload) => {
-    io.to(ADMIN_ROOM).emit(event, payload);
+  scannerState.onPublicState(payload => {
+    io.to(ADMIN_ROOM).emit(SCAN_EVENTS.SCAN_STATE, payload);
   });
   scanScheduler.onEvent((event, payload) => {
-    io.to(ADMIN_ROOM).emit(event, payload);
+    if (event === SCAN_EVENTS.SCAN_AUTOMATION_UPDATED) {
+      io.to(ADMIN_ROOM).emit(event, toAutomationUpdateDto(payload));
+    } else if (event === SCAN_EVENTS.SCAN_AUTOMATIONS_CHANGED) {
+      io.to(ADMIN_ROOM).emit(event);
+    }
   });
 
   io.on('connection', function (socket) {
@@ -88,7 +93,7 @@ const initSocket = (server) => {
       socket.join(ADMIN_ROOM);
     }
 
-    socket.emit('success', {
+    socket.emit('SESSION_READY', {
       message: isAdministrator ? '成功登录管理后台.' : '实时连接已建立.',
       user: socket.request.user,
       auth: config.auth
@@ -102,9 +107,9 @@ const initSocket = (server) => {
       });
     };
 
-    onAdministratorEvent('ON_SCANNER_PAGE', () => {
+    onAdministratorEvent(SCAN_EVENTS.ON_SCANNER_PAGE, () => {
       // 防止用户在扫描过程中刷新页面
-      socket.emit('SCAN_STATE', scannerState.getState());
+      socket.emit(SCAN_EVENTS.SCAN_STATE, scannerState.getPublicState());
       scannerState.requestInitState();
     });
 
@@ -114,7 +119,7 @@ const initSocket = (server) => {
       });
     }
 
-    onAdministratorEvent('KILL_SCAN_PROCESS', () => {
+    onAdministratorEvent(SCAN_EVENTS.KILL_SCAN_PROCESS, () => {
       // 没有扫描在跑时安全忽略：原先这里会对 null 调 send()，直接把服务端打崩
       scannerState.killScan();
     });

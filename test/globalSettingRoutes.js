@@ -132,7 +132,7 @@ describe('global settings propagation to routes', function () {
     for (const username of ['alice', 'bob']) {
       for (const [route, queries] of [['works', worksQueries], ['review', reviewQueries]]) {
         const { pagination } = await request(`${route}?page=2`, username);
-        expect(pagination.pageSize, route).to.equal(2);
+        expect(pagination.page_size, route).to.equal(2);
         expect(queries.pop(), route).to.include({ username, limit: 2, offset: 2 });
       }
     }
@@ -141,7 +141,7 @@ describe('global settings propagation to routes', function () {
   it('uses listPageSize for every label type', async function () {
     for (const [field, username, page] of [['circle', 'alice', 2], ['tag', 'bob', 1], ['va', 'alice', 1]]) {
       const { pagination } = await request(`${field}s?page=${page}`, username);
-      expect(pagination.pageSize, field).to.equal(7);
+      expect(pagination.page_size, field).to.equal(7);
       expect(labelQueries.pop()).to.include({ field, username, page, pageSize: 7 });
     }
   });
@@ -165,7 +165,7 @@ describe('global settings propagation to routes', function () {
   });
 
   it('ignores legacy player settings with or without authentication', async function () {
-    const expected = { sharedConfig: { rewindSeekTime: 9, forwardSeekTime: 42 } };
+    const expected = { shared_config: { rewind_seek_time: 9, forward_seek_time: 42 } };
     try {
       for (const name of ['alice', 'bob', null]) {
         config.auth = Boolean(name);

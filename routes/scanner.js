@@ -8,6 +8,7 @@ const scanScheduler = require('../state/scanScheduler');
 const { SCAN_KINDS } = require('../state/scanDefinitions');
 const { isValidRequest } = require('./utils/validate');
 const { normalizeCronExpression, parseCron } = require('../utils/cron');
+const { toScanLogFileDto, toAutomationDto, fromAutomationDto } = require('../utils/scanDto');
 const {
   listScanLogs,
   readScanLog
@@ -23,11 +24,11 @@ const validateCron = value => {
 };
 
 const createCronValidator = (optional = false) => {
-  let validator = body('cronExpression');
+  let validator = body('cron_expression');
   if (optional) validator = validator.optional();
   return validator
     .isString()
-    .withMessage('cronExpression 必须为字符串')
+    .withMessage('cron_expression 必须为字符串')
     .customSanitizer(normalizeCronExpression)
     .notEmpty()
     .withMessage('请输入 Cron 表达式')
@@ -35,6 +36,12 @@ const createCronValidator = (optional = false) => {
     .withMessage('Cron 表达式不能超过 128 个字符')
     .custom(validateCron);
 };
+
+const AUTOMATION_FIELDS = new Set(['type', 'cron_expression', 'enabled']);
+const automationFieldsValidator = body().custom(value => (
+  value && typeof value === 'object' && !Array.isArray(value) &&
+  Object.keys(value).every(field => AUTOMATION_FIELDS.has(field))
+)).withMessage('扫描自动化配置包含不支持的字段');
 
 const typeValidator = body('type')
   .isIn(SCAN_KINDS)
@@ -59,7 +66,7 @@ const sendDbError = (res, next, err) => {
 router.get('/logs', async (req, res, next) => {
   if (!requireAdministrator(req, res)) return;
   try {
-    res.send({ logs: await listScanLogs() });
+    res.send({ logs: (await listScanLogs()).map(toScanLogFileDto) });
   } catch (err) {
     next(err);
   }
@@ -81,14 +88,14 @@ router.get('/logs/:filename', async (req, res, next) => {
 // 扫描队列状态；socket 不可用（代理拦截 websocket、断线且重连失败等）时前端退化为轮询此接口
 router.get('/state', (req, res) => {
   if (!requireAdministrator(req, res)) return;
-  res.send(scannerState.getState());
+  res.send(scannerState.getPublicState());
 });
 
 router.get('/automations', async (req, res, next) => {
   if (!requireAdministrator(req, res)) return;
   try {
     res.send({
-      automations: await scanScheduler.list()
+      automations: (await scanScheduler.list()).map(toAutomationDto)
     });
   } catch (err) {
     next(err);
@@ -102,21 +109,21 @@ router.post('/automations', [
     .optional()
     .isBoolean()
     .withMessage('enabled 必须为布尔值')
-    .toBoolean()
+    .toBoolean(),
+  automationFieldsValidator
 ], async (req, res, next) => {
   if (!requireAdministrator(req, res)) return;
   if (!isValidRequest(req, res)) return;
 
   try {
     const automation = await db.createScanAutomation({
-      type: req.body.type,
-      cronExpression: req.body.cronExpression,
+      ...fromAutomationDto(req.body),
       enabled: req.body.enabled !== false
     });
     await scanScheduler.refresh();
     res.status(201).send({
       message: '扫描自动化已创建.',
-      automation
+      automation: toAutomationDto(automation)
     });
   } catch (err) {
     sendDbError(res, next, err);
@@ -137,17 +144,13 @@ router.put('/automations/:id', [
     .optional()
     .isBoolean()
     .withMessage('enabled 必须为布尔值')
-    .toBoolean()
+    .toBoolean(),
+  automationFieldsValidator
 ], async (req, res, next) => {
   if (!requireAdministrator(req, res)) return;
   if (!isValidRequest(req, res)) return;
 
-  const changes = {};
-  for (const field of ['type', 'cronExpression', 'enabled']) {
-    if (Object.prototype.hasOwnProperty.call(req.body, field)) {
-      changes[field] = req.body[field];
-    }
-  }
+  const changes = fromAutomationDto(req.body || {});
   if (Object.keys(changes).length === 0) {
     return res.status(400).send({ error: '没有需要修改的自动化配置.' });
   }
@@ -160,7 +163,7 @@ router.put('/automations/:id', [
     await scanScheduler.refresh();
     res.send({
       message: '扫描自动化已更新.',
-      automation
+      automation: toAutomationDto(automation)
     });
   } catch (err) {
     sendDbError(res, next, err);

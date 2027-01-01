@@ -22,7 +22,7 @@ const WORK_ORDER_FIELDS = [
   'rate_average_2dp',
   'dl_count',
   'random',
-  'betterRandom'
+  'better_random'
 ];
 
 const MAX_CONDITIONS_PER_TYPE = 10;
@@ -59,23 +59,31 @@ const conditionListValidator = (field, numeric) => query(field)
     return true;
   });
 
+const allowQueryKeys = (...keys) => {
+  const allowed = new Set(['token', ...keys]);
+  return query().custom(params => Object.keys(params).every(key => allowed.has(key)))
+    .withMessage('无效的查询参数');
+};
+
 const workListValidators = () => [
+  allowQueryKeys('page', 'sort', 'seed', 'sort_by', 'nsfw', 'subtitle', 'circle_ids', 'tag_ids', 'va_ids', 'keyword'),
   query('page').optional({ nullable: true }).isInt(),
   query('sort').optional({ nullable: true }).isIn(['desc', 'asc']),
   query('seed').optional({ nullable: true }).isInt(),
-  query('order').optional({ nullable: true }).isIn(WORK_ORDER_FIELDS),
+  query('sort_by').optional({ nullable: true }).isIn(WORK_ORDER_FIELDS),
   query('nsfw').optional({ nullable: true }).isIn(['true', 'false']),
   query('subtitle').optional({ nullable: true }).isIn(['true', 'false']),
-  conditionListValidator('circleIds', true),
-  conditionListValidator('tagIds', true),
-  conditionListValidator('vaIds', true),
+  conditionListValidator('circle_ids', true),
+  conditionListValidator('tag_ids', true),
+  conditionListValidator('va_ids', true),
   query('keyword').optional({ nullable: true }).isString().trim().isLength({ max: 200 })
 ];
 
 const labelListValidators = () => [
+  allowQueryKeys('page', 'sort', 'sort_by', 'keyword'),
   query('page').optional({ nullable: true }).isInt({ min: 1 }),
   query('sort').optional({ nullable: true }).isIn(['desc', 'asc']),
-  query('sortBy').optional({ nullable: true }).isIn(['favourite', 'name', 'count']),
+  query('sort_by').optional({ nullable: true }).isIn(['favourite', 'name', 'count']),
   query('keyword').optional({ nullable: true }).isString().trim().isLength({ max: 200 })
 ];
 
@@ -91,9 +99,9 @@ const parseWorkFilters = req => ({
 });
 
 const parseWorkConditions = req => ({
-  circleIds: parseConditionIds(req.query.circleIds),
-  tagIds: parseConditionIds(req.query.tagIds),
-  vaIds: parseConditionIds(req.query.vaIds),
+  circleIds: parseConditionIds(req.query.circle_ids),
+  tagIds: parseConditionIds(req.query.tag_ids),
+  vaIds: parseConditionIds(req.query.va_ids),
   keyword: typeof req.query.keyword === 'string' ? req.query.keyword.trim() : ''
 });
 
@@ -218,7 +226,7 @@ router.get('/works',
     if (!isValidRequest(req, res)) return;
 
     const currentPage = parseInt(req.query.page) || 1;
-    const order = req.query.order || 'release';
+    const order = req.query.sort_by || 'release';
     const sort = req.query.sort || 'desc';
     const offset = (currentPage - 1) * getPageSize();
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
@@ -236,7 +244,7 @@ router.get('/works',
         .offset(offset)
         .limit(getPageSize())
         .orderBy(db.knex.raw('id % ?', shuffleSeed));
-    } else if (order === 'betterRandom') {
+    } else if (order === 'better_random') {
       // 随心听专用，不支持分页
       works = await baseQuery()
         .limit(1)
@@ -255,17 +263,18 @@ router.get('/works',
     res.send({
       works,
       pagination: {
-        currentPage,
-        pageSize: getPageSize(),
-        totalCount
+        current_page: currentPage,
+        page_size: getPageSize(),
+        total_count: totalCount
       }
     });
   });
 
 router.get('/work-filter-labels',
-  conditionListValidator('circleIds', true),
-  conditionListValidator('tagIds', true),
-  conditionListValidator('vaIds', true),
+  allowQueryKeys('circle_ids', 'tag_ids', 'va_ids', 'keyword'),
+  conditionListValidator('circle_ids', true),
+  conditionListValidator('tag_ids', true),
+  conditionListValidator('va_ids', true),
   validateWorkConditionCount,
   async (req, res) => {
     if (!isValidRequest(req, res)) return;
@@ -335,7 +344,7 @@ router.get('/:fields',
     const currentPage = parseInt(req.query.page) || 1;
     const pageSize = getListPageSize();
     const keyword = typeof req.query.keyword === 'string' ? req.query.keyword.trim() : '';
-    const sortBy = req.query.sortBy || 'favourite';
+    const sortBy = req.query.sort_by || 'favourite';
     const sort = req.query.sort || 'desc';
 
     const { items, totalCount, currentPage: actualPage } = await db.getLabelsPage({
@@ -356,14 +365,14 @@ router.get('/:fields',
       item.favourite = Boolean(item.favourite);
       item.count = Number(item.count) || 0;
       // 列表页展示最近发售的 RJ 号
-      item.recentWorks = recentWorks.get(String(item.id)) || [];
+      item.recent_works = recentWorks.get(String(item.id)) || [];
     });
     res.send({
       items,
       pagination: {
-        currentPage: actualPage,
-        pageSize,
-        totalCount
+        current_page: actualPage,
+        page_size: pageSize,
+        total_count: totalCount
       }
     });
 });

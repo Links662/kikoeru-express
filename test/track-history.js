@@ -109,7 +109,7 @@ describe('stable track and history contract', function () {
     headers: { 'x-test-user': user, 'content-type': 'application/json' },
     body: data ? JSON.stringify(data) : undefined
   });
-  const resume = (work, selector, user) => request(`/history/getByWorkIdIndex?work_id=${work}&${selector}`, user);
+  const resume = (work, selector, user) => request(`/history/by-track?work_id=${work}&${selector}`, user);
   const jsonResponse = async (response, status = 200) => {
     assert.equal(response.status, status);
     return response.json();
@@ -131,10 +131,12 @@ describe('stable track and history contract', function () {
     assert.equal(audio.type, 'audio');
     assert.equal(folder.children.find(track => track.title === '00.JPG').type, 'image');
     assert.equal(folder.children.find(track => track.title === '01.LRC').type, 'text');
-    const stream = await request(audio.mediaStreamUrl.replace(/^\/api/, ''));
+    const stream = await request(audio.media_stream_url.replace(/^\/api/, ''));
     assert.equal(stream.status, 200);
     assert.equal(await stream.text(), 'first song');
-    const download = await request(audio.mediaDownloadUrl.replace(/^\/api/, ''));
+    assert.equal(Object.hasOwn(audio, 'mediaStreamUrl'), false);
+    assert.equal(Object.hasOwn(audio, 'mediaDownloadUrl'), false);
+    const download = await request(audio.media_download_url.replace(/^\/api/, ''));
     assert.equal(download.status, 200);
     assert.match(download.headers.get('content-disposition'), /01\.MP3/);
     assert.equal(await download.text(), 'first song');
@@ -150,7 +152,10 @@ describe('stable track and history contract', function () {
     assert.equal((await request(`/media/stream/42/${trackId('not-in-library.mp3')}`)).status, 404);
   });
 
-  it('uses the stored last stable key exactly and keeps legacy response and query support', async function () {
+  it('uses the stored last stable key exactly and keeps reading numeric history', async function () {
+    const oldPath = await request(`/history/getByWorkIdIndex?work_id=42&track_id=${second}`, 'bob');
+    assert.equal(oldPath.status, 404);
+    await oldPath.text();
     const stable = await jsonResponse(await resume(42, `track_id=${second}`, 'bob'));
     assert.equal(stable.track_id, second);
     assert.equal(stable.file_index, null);

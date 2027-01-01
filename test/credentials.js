@@ -9,14 +9,16 @@ describe('credential routes', function () {
   this.timeout(30000);
   const alice = { name: 'alice', group: 'user' };
   const admin = { name: 'admin', group: 'administrator' };
-  const valid = { currentPassword: 'old-password', newPassword: 'new-password' };
+  const currentPassword = 'old-password';
+  const newPassword = 'new-password';
+  const valid = { current_password: currentPassword, new_password: newPassword };
   const writes = [];
   let server, originalAuth, originalDb, storedHash;
 
   before(async function () {
     originalAuth = config.auth;
     originalDb = { updateUser: db.updateUser, getUserWithPassword: db.getUserWithPassword };
-    storedHash = await hashPassword(valid.currentPassword);
+    storedHash = await hashPassword(currentPassword);
     config.auth = true;
     const app = express();
     app.use(express.json());
@@ -73,15 +75,16 @@ describe('credential routes', function () {
     for (const user of [alice, admin]) {
       const response = await request(user, 'PUT', 'password', valid, 200);
       assert.deepEqual(await response.json(), { message: '密码修改成功，请重新登录.' });
-      await checkPasswordWrite(user.name, valid.newPassword);
+      await checkPasswordWrite(user.name, newPassword);
     }
   });
 
   it('rejects incorrect credentials and validates short passwords before reading accounts', async function () {
-    const wrong = await request(alice, 'PUT', 'password', { ...valid, currentPassword: 'wrong-password' }, 422);
+    const wrong = await request(alice, 'PUT', 'password', { ...valid, current_password: 'wrong-password' }, 422);
     assert.deepEqual(await wrong.json(), { error: '当前密码不正确.' });
     db.getUserWithPassword = async () => assert.fail('unexpected account lookup');
-    await request(alice, 'PUT', 'password', { ...valid, newPassword: '1234' }, 422);
+    await request(alice, 'PUT', 'password', { ...valid, new_password: '1234' }, 422);
+    await request(alice, 'PUT', 'password', { currentPassword, newPassword }, 422);
     assert.equal(writes.length, 0);
   });
 
@@ -112,12 +115,12 @@ describe('credential routes', function () {
   });
 
   it('allows group changes but never sets a password through PUT /user', async function () {
-    const body = { name: 'listener', newPassword: 'should-not-be-used' };
+    const body = { name: 'listener', new_password: 'should-not-be-used' };
     const rejected = await request(admin, 'PUT', 'user', body, 422);
     assert.equal((await rejected.json()).error, '没有需要修改的用户信息.');
     const response = await request(admin, 'PUT', 'user', { ...body, group: 'administrator' }, 200);
     assert.deepEqual(await response.json(), {
-      message: '用户信息修改成功.', self: false, group: 'administrator', groupChanged: true
+      message: '用户信息修改成功.', self: false, group: 'administrator', group_changed: true
     });
     assert.deepEqual(writes, [{ name: 'listener', group: 'administrator' }]);
   });

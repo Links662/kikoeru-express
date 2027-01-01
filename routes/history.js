@@ -96,7 +96,7 @@ router.put('/',
   }
 );
 
-router.get('/getByWorkIdIndex',
+router.get('/by-track',
   query('work_id').isInt(),
   query().custom(hasTrackSelector),
   async (req, res) => {

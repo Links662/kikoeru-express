@@ -110,7 +110,7 @@ npm test
 ## API 与数据约定
 
 - 路由层保持薄，数据访问和事务放在 `database/db.js`。
-- 列表统一返回 `{ works, pagination: { currentPage, pageSize, totalCount } }`。
+- 作品与分类列表使用 `{ pagination: { current_page, page_size, total_count } }`。
 - `staticMetadata` 行在输出前经过 `routes/utils/normalize.js`：
   - `nsfw`、`subtitle` 转布尔；
   - `circle_id`/`circle_name` 转为 `circle: { id, name }`；
@@ -119,7 +119,7 @@ npm test
 - 前端依赖 `id`、`title`、`circle`、`tags`、`vas`、`nsfw`、`subtitle` 等字段；修改响应结构时同步检查 `kikoeru-quasar`。
 - 作品 URL 和封面路径使用 `formatRJLabel()`。6 位旧编号补足 6 位，数值达到 `1,000,000` 后使用 8 位。
 - 曲目 `hash` 格式为 `${workId}/${trackId}`。`trackId` 为 `t-` 加作品内相对路径（保留大小写，组件用 `/` 分隔）的 UTF-8 base64url。曲目树、媒体流、下载和 LRC 响应统一使用稳定 ID；媒体路由只匹配服务端枚举的文件，不解码请求标识用于路径，兼容旧数字 URL。
-- 播放历史 PUT 和 `GET /api/history/getByWorkIdIndex` 使用 `track_id`，兼容旧 `file_index`。历史响应稳定记录为 `track_id` 字符串与 `file_index: null`，旧记录为 `track_id: null` 与原数字 `file_index`。按稳定 ID 恢复旧记录时，只允许当前请求音频的文件名与旧记录完全相同，且该文件名在作品中唯一对应一首音频；不靠旧序号猜测。
+- 播放历史 `PUT /api/history` 和 `GET /api/history/by-track` 使用 `track_id`；数字历史仍以 `file_index` 表示。历史响应稳定记录为 `track_id` 字符串与 `file_index: null`，旧记录为 `track_id: null` 与原数字 `file_index`。按稳定 ID 恢复旧记录时，只允许当前请求音频的文件名与旧记录完全相同，且该文件名在作品中唯一对应一首音频；不靠旧序号猜测。
 - 浏览器 `<audio>`、`<img>` 和下载链接通过查询参数携带 `?token=`，不要假设这些请求能带 Authorization 头。
 
 ## 认证与安全
@@ -141,7 +141,22 @@ npm test
 - `NODE_ENV=production` 或 `config.production=true` 会强制开启认证。
 - `NODE_ENV=development` 会额外提供 `VoiceWork` 静态目录，仅用于开发。
 - 修改监听方式、认证、数据库或封面路径等启动配置后需要重启服务。
-- `pageSize`、`listPageSize`、`recentCount`、`rewindSeekTime`、`forwardSeekTime` 是全局运行时配置：`GET/PUT /api/config/admin` 返回并保存它们（服务端校验范围分别为 1..100、1..200、1..100、1..60、1..300，越界返回 422），`GET /api/config/shared` 返回全局的 `rewindSeekTime` 与 `forwardSeekTime`；路由通过 `getPageSize()`、`getListPageSize()`、`sharedConfigHandle` 或 `config` 读取，不能改回按用户读取。
+- `GET/PUT /api/config/admin` 的全局字段为 `page_size`、`list_page_size`、`recent_count`、`rewind_seek_time`、`forward_seek_time`（整数范围依次为 1..100、1..200、1..100、1..60、1..300，越界返回 422）；`GET /api/config/shared` 返回 `{ shared_config: { rewind_seek_time, forward_seek_time } }`。路由层映射到内部配置与既有持久化键，不改为按用户读取。
+
+## 命名规则（与前端共用）
+
+| 边界 | 规则 | 示例 |
+| --- | --- | --- |
+| 第一方 REST 请求、响应、查询参数、Socket 数据 | `snake_case`，包括嵌套字段和作为字段名使用的排序选项 | `updated_at`、`dl_count`、`review_text`、`page_size`、`track_id` |
+| 第一方 URL 路径段 | `kebab-case` | `/api/history/by-track` |
+| JavaScript 内部变量、函数、领域对象属性 | `camelCase`；类和 Vue 组件名用 `PascalCase` | `updatedAt`、`getWorkMetadata`、`AudioEngine` |
+| 常量、Socket 事件、IPC 消息类型、Vuex mutation 名 | `UPPER_SNAKE_CASE` | `HISTORY_UPDATED`、`SET_QUEUE` |
+| 新增数据库表、列、视图 | `snake_case` | `t_review.updated_at` |
+
+- 前后端共享的字段只定义一种拼写；例如进度排序和响应都叫 `updated_at`，按原始时间排序、显示时格式化。不要增加旧字段别名或同时接受两种拼写。
+- 携带 API 数据的对象保留 `snake_case`；仅在进入内部模型时显式映射。数据库行、外部接口、配置和 IPC 的字段按各自边界约定读取，不把整份 JSON 递归转换；ID 字典键、用户文本以及外部提供的字段名不是要重命名的字段。
+- 现有 SQLite 对象（包括历史视图 `staticMetadata`）、持久化配置键、浏览器存储键及第三方协议不因代码命名整理自动迁移。需要对外输出时在 API 边界显式转换。
+- 修改跨端契约时，同步修改生产方、消费方和测试；已有实现改名不通过同时输出旧名兜底。
 
 ## 编码约定
 

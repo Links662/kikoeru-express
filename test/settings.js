@@ -19,6 +19,13 @@ const configRoutes = require('../routes/config');
 
 const defaults = { pageSize: 12, listPageSize: 50, recentCount: 20, rewindSeekTime: 5, forwardSeekTime: 30 };
 const upper = { pageSize: 100, listPageSize: 200, recentCount: 100, rewindSeekTime: 60, forwardSeekTime: 300 };
+const apiSettings = ({ pageSize, listPageSize, recentCount, rewindSeekTime, forwardSeekTime }) => ({
+  page_size: pageSize,
+  list_page_size: listPageSize,
+  recent_count: recentCount,
+  rewind_seek_time: rewindSeekTime,
+  forward_seek_time: forwardSeekTime
+});
 
 describe('SQLite runtime settings', function () {
   let knex;
@@ -191,13 +198,13 @@ describe('SQLite runtime settings', function () {
 
     it('returns safe defaults and persists both bounds for all five settings', async function () {
       const initial = await request();
-      expect(initial).to.include(defaults);
-      expect(initial).not.to.have.property('jwtsecret');
+      expect(initial).to.include(apiSettings(defaults));
+      expect(initial).not.to.have.any.keys('jwtsecret', 'jwt_secret', 'pageSize');
       const lower = Object.fromEntries(Object.keys(upper).map(key => [key, 1]));
       for (const values of [lower, upper]) {
-        const saved = await request(values);
-        expect(saved).to.include(values);
-        expect(saved).not.to.have.property('jwtsecret');
+        const saved = await request(apiSettings(values));
+        expect(saved).to.include(apiSettings(values));
+        expect(saved).not.to.have.any.keys('jwtsecret', 'jwt_secret', 'pageSize');
         await checkPersisted(values);
         expect(getPageSize()).to.equal(values.pageSize);
         expect(getListPageSize()).to.equal(values.listPageSize);
@@ -206,11 +213,25 @@ describe('SQLite runtime settings', function () {
       }
     });
 
-    it('rejects invalid values without changing memory or SQLite', async function () {
+    it('maps nested storage roots without changing the internal configuration or SQLite shape', async function () {
+      const dto = { name: 'media', path: '/media', max_recursion_depth: 8 };
+      const saved = await request({ root_folders: [dto] });
+      const [root] = saved.root_folders;
+      expect(root).to.deep.equal({ id: root.id, ...dto });
+      expect((await request()).root_folders).to.deep.equal(saved.root_folders);
+      expect(config.rootFolders).to.deep.equal([{ id: root.id, name: 'media', path: '/media', maxRecursionDepth: 8 }]);
+      expect(await knex('t_root_folder')).to.deep.equal(saved.root_folders);
+    });
+
+    it('rejects invalid values and old wire keys without changing memory or SQLite', async function () {
       const before = getRuntimeConfig();
-      for (const [key, max] of Object.entries(upper)) await request({ [key]: max + 1 }, 422);
-      for (const pageSize of [0, 12.5, 'abc', null]) await request({ pageSize }, 422);
+      for (const [key, max] of Object.entries(apiSettings(upper))) await request({ [key]: max + 1 }, 422);
+      for (const pageSize of [0, 12.5, 'abc', null]) await request({ page_size: pageSize }, 422);
+      await request({ pageSize: 24 }, 422);
+      await request({ rootFolders: [] }, 422);
+      await request({ root_folders: [{ name: 'media', path: '/media', maxRecursionDepth: 4 }] }, 422);
       expect(await knex('t_app_setting')).to.be.empty;
+      expect(await knex('t_root_folder')).to.be.empty;
       expect(getRuntimeConfig()).to.deep.equal(before);
     });
   });

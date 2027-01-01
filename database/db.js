@@ -257,12 +257,12 @@ const updateWorkSubtitle = (id, subtitle) => knex('t_work')
  */
 const getWorkMetadata = async (id, username) => {
     const ratingSubQuery = knex('t_review')
-    .select(['t_review.work_id', 't_review.rating', 't_review.review_text AS reviewText', 't_review.progress', knex.raw('strftime(\'%Y-%m-%d %H:%M:%S\', t_review.updated_at, \'localtime\') AS updatedAt'), 't_review.user_name'])
+    .select(['t_review.work_id', 't_review.rating', 't_review.review_text', 't_review.progress', knex.raw('strftime(\'%Y-%m-%d %H:%M:%S\', t_review.updated_at, \'localtime\') AS updated_at'), 't_review.user_name'])
     .join('t_work', 't_work.id', 't_review.work_id')
     .where('t_review.user_name', username).as('userrate');
 
     let query = () => knex('staticMetadata')
-      .select(['staticMetadata.*', 'userrate.rating', 'userrate.reviewText', 'userrate.progress', 'userrate.updatedAt', 'userrate.user_name'])
+      .select(['staticMetadata.*', 'userrate.rating', 'userrate.review_text', 'userrate.progress', 'userrate.updated_at', 'userrate.user_name'])
       .leftJoin(ratingSubQuery, 'userrate.work_id', 'staticMetadata.id')
       .where('id', '=', id);
 
@@ -519,9 +519,9 @@ const getWorksByConditions = ({
       .select([
         'work_id',
         'rating',
-        'review_text AS reviewText',
+        'review_text',
         'progress',
-        knex.raw("strftime('%Y-%m-%d %H:%M:%S', updated_at, 'localtime') AS updatedAt")
+        knex.raw("strftime('%Y-%m-%d %H:%M:%S', updated_at, 'localtime') AS updated_at")
       ])
       .where('user_name', username)
       .as('userrate');
@@ -530,9 +530,9 @@ const getWorksByConditions = ({
       .leftJoin(userrate, 'userrate.work_id', 'staticMetadata.id')
       .select([
         'userrate.rating',
-        'userrate.reviewText',
+        'userrate.review_text',
         'userrate.progress',
-        'userrate.updatedAt'
+        'userrate.updated_at'
       ]);
   }
 
@@ -973,26 +973,26 @@ const deleteUser = names => knex.transaction(async (trx) => {
 });
 
 
-const updateUserReview = async (username, workid, rating, reviewText = '', progress = '', starOnly = true, progressOnly= false) => knex.transaction(async(trx) => {
+const updateUserReview = async (username, workId, rating, reviewText = '', progress = '', starOnly = true, progressOnly= false) => knex.transaction(async(trx) => {
     if (starOnly) {
-      await trx.raw('UPDATE t_review SET rating = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, username, workid]);
-      await trx.raw('INSERT OR IGNORE INTO t_review (user_name, work_id, rating) VALUES (?, ?, ?);', [username, workid, rating]);
+      await trx.raw('UPDATE t_review SET rating = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, username, workId]);
+      await trx.raw('INSERT OR IGNORE INTO t_review (user_name, work_id, rating) VALUES (?, ?, ?);', [username, workId, rating]);
     } else if (progressOnly) {
-      await trx.raw('UPDATE t_review SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [progress, username, workid]);
-      await trx.raw('INSERT OR IGNORE INTO t_review (user_name, work_id, progress) VALUES (?, ?, ?);', [username, workid, progress]);
+      await trx.raw('UPDATE t_review SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [progress, username, workId]);
+      await trx.raw('INSERT OR IGNORE INTO t_review (user_name, work_id, progress) VALUES (?, ?, ?);', [username, workId, progress]);
     } else {
-      await trx.raw('UPDATE t_review SET rating = ?, review_text = ?, progress = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, reviewText, progress, username, workid]);
-      await trx.raw('INSERT OR IGNORE INTO t_review (user_name, work_id, rating, review_text, progress) VALUES (?, ?, ?, ?, ?);', [username, workid, rating, reviewText, progress]);
+      await trx.raw('UPDATE t_review SET rating = ?, review_text = ?, progress = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, reviewText, progress, username, workId]);
+      await trx.raw('INSERT OR IGNORE INTO t_review (user_name, work_id, rating, review_text, progress) VALUES (?, ?, ?, ?, ?);', [username, workId, rating, reviewText, progress]);
     }
 
     return trx('t_review')
       .select([
         'rating',
-        'review_text AS reviewText',
+        'review_text',
         'progress',
-        trx.raw("strftime('%Y-%m-%d %H:%M:%S', updated_at, 'localtime') AS updatedAt")
+        trx.raw("strftime('%Y-%m-%d %H:%M:%S', updated_at, 'localtime') AS updated_at")
       ])
-      .where({ user_name: username, work_id: workid })
+      .where({ user_name: username, work_id: workId })
       .first();
 });
 
@@ -1009,40 +1009,48 @@ const updateUserReviewNote = (username, workId, reviewText, database = knex) => 
       .merge(changes);
   }
   const record = await trx('t_review')
-    .select('review_text AS reviewText', trx.raw("strftime('%Y-%m-%d %H:%M:%S', updated_at, 'localtime') AS updatedAt"))
+    .select('review_text', trx.raw("strftime('%Y-%m-%d %H:%M:%S', updated_at, 'localtime') AS updated_at"))
     .where(key)
     .first();
-  return record || { reviewText: '', updatedAt: null };
+  return record || { review_text: '', updated_at: null };
 });
 
-const deleteUserReview = (username, workid) => knex.transaction(trx => trx('t_review')
+const deleteUserReview = (username, workId) => knex.transaction(trx => trx('t_review')
   .where('user_name', '=', username)
-  .andWhere('work_id', '=', workid)
+  .andWhere('work_id', '=', workId)
   .del());
 
-const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, orderBy = 'release', sortOption = 'desc', filter} = {}) => {
-  let works = [];
-  const ratingSubQuery = () => knex('t_review')
+const REVIEW_SORT_COLUMNS = new Map([
+  ['updated_at', 'userrate.updated_at'],
+  ['rating', 'userrate.rating'],
+  ['release', 'staticMetadata.release'],
+  ['dl_count', 'staticMetadata.dl_count']
+]);
+
+const isReviewSortOrder = value => REVIEW_SORT_COLUMNS.has(value);
+
+const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, orderBy = 'updated_at', sortOption = 'desc', filter} = {}, database = knex) => {
+  const orderColumn = REVIEW_SORT_COLUMNS.get(orderBy);
+  if (!orderColumn) throw httpError(400, '无效的收听进度排序方式');
+  const ratingSubQuery = () => database('t_review')
     .select([
       'work_id',
       'rating',
-      'review_text AS reviewText',
+      'review_text',
       'progress',
-      knex.raw(
-        "strftime('%Y-%m-%d %H:%M:%S', updated_at, 'localtime') AS updatedAt"
-      ),
+      'updated_at',
       'user_name'
     ])
     .where('user_name', username)
     .as('userrate');
 
-  const baseQuery = () => knex('staticMetadata')
+  const baseQuery = () => database('staticMetadata')
     .select([
       'staticMetadata.*',
       'userrate.rating',
-      'userrate.reviewText',
+      'userrate.review_text',
       'userrate.progress',
-      'userrate.updatedAt',
+      database.raw("strftime('%Y-%m-%d %H:%M:%S', userrate.updated_at, 'localtime') AS updated_at"),
       'userrate.user_name'
     ])
     .join(ratingSubQuery(), 'userrate.work_id', 'staticMetadata.id')
@@ -1058,8 +1066,9 @@ const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, ord
   const totalCountResult = await totalCountQuery;
   const totalCount = Number(totalCountResult[0].count) || 0;
 
-  works = await baseQuery()
-    .orderBy(orderBy, sortOption)
+  const works = await baseQuery()
+    .orderBy(orderColumn, sortOption)
+    .orderBy('staticMetadata.id', 'asc')
     .limit(limit)
     .offset(offset);
   return { works, totalCount };
@@ -1122,7 +1131,7 @@ const setFavourite = async ({username, field = 'circle', id, favourite} = {}) =>
   return true;
 }
 
-const insertHistory = (username, work_id, trackKey, file_name, play_time, total_time, database = knex) =>
+const insertHistory = (username, workId, trackKey, fileName, playTime, totalTime, database = knex) =>
   database.transaction(async (trx) => {
     await trx.raw(`
       INSERT INTO t_history (user_name, work_id, file_index, file_name, play_time, total_time) 
@@ -1134,7 +1143,7 @@ const insertHistory = (username, work_id, trackKey, file_name, play_time, total_
         play_time = EXCLUDED.play_time,
         total_time = EXCLUDED.total_time,
         updated_at = CURRENT_TIMESTAMP
-    `, [username, work_id, trackKey, file_name, play_time, total_time]);
+    `, [username, workId, trackKey, fileName, playTime, totalTime]);
   });
 
 const historySelectColumns = [
@@ -1148,10 +1157,10 @@ const historySelectColumns = [
   'w.nsfw'
 ];
 
-const getHistoryByWorkId = (username, work_id, trackKey, database = knex) => database('t_history as h')
+const getHistoryByWorkId = (username, workId, trackKey, database = knex) => database('t_history as h')
   .join('t_work as w', 'w.id', 'h.work_id')
   .select(historySelectColumns)
-  .where({ 'h.user_name': username, 'h.work_id': work_id })
+  .where({ 'h.user_name': username, 'h.work_id': workId })
   .modify(query => {
     // 不限定曲目时读取此用户在该作品中最后播放的记录。
     if (trackKey !== undefined) query.where('h.file_index', trackKey);
@@ -1273,7 +1282,7 @@ module.exports = {
   getRecentWorkIds,
   createUser, updateUser, deleteUser,
   getUserState, getUserWithPassword, setUserDisabled,
-  getWorksWithReviews, updateUserReview, updateUserReviewNote, deleteUserReview,
+  isReviewSortOrder, getWorksWithReviews, updateUserReview, updateUserReviewNote, deleteUserReview,
   insertHistory, getHistoryByWorkId, getHistoryGroupByWorkId, deleteHistoryByUserName, getWorkTrackLocation,
   getScanAutomations, getScanAutomationById, createScanAutomation,
   updateScanAutomation, deleteScanAutomation, updateScanAutomationTrigger,
