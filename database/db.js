@@ -996,6 +996,25 @@ const updateUserReview = async (username, workid, rating, reviewText = '', progr
       .first();
 });
 
+const updateUserReviewNote = (username, workId, reviewText, database = knex) => database.transaction(async trx => {
+  const key = { user_name: username, work_id: workId };
+  const changes = { review_text: reviewText, updated_at: trx.fn.now() };
+  if (reviewText === '') {
+    // 清空已有短评，但不要给没有记录的作品创建一条空记录。
+    await trx('t_review').where(key).update(changes);
+  } else {
+    await trx('t_review')
+      .insert({ ...key, review_text: reviewText })
+      .onConflict(['user_name', 'work_id'])
+      .merge(changes);
+  }
+  const record = await trx('t_review')
+    .select('review_text AS reviewText', trx.raw("strftime('%Y-%m-%d %H:%M:%S', updated_at, 'localtime') AS updatedAt"))
+    .where(key)
+    .first();
+  return record || { reviewText: '', updatedAt: null };
+});
+
 const deleteUserReview = (username, workid) => knex.transaction(trx => trx('t_review')
   .where('user_name', '=', username)
   .andWhere('work_id', '=', workid)
@@ -1103,8 +1122,8 @@ const setFavourite = async ({username, field = 'circle', id, favourite} = {}) =>
   return true;
 }
 
-const insertHistory = (username, work_id, file_index, file_name, play_time, total_time) => 
-  knex.transaction(async (trx) => {
+const insertHistory = (username, work_id, trackKey, file_name, play_time, total_time, database = knex) =>
+  database.transaction(async (trx) => {
     await trx.raw(`
       INSERT INTO t_history (user_name, work_id, file_index, file_name, play_time, total_time) 
       VALUES (?, ?, ?, ?, ?, ?)
@@ -1115,7 +1134,7 @@ const insertHistory = (username, work_id, file_index, file_name, play_time, tota
         play_time = EXCLUDED.play_time,
         total_time = EXCLUDED.total_time,
         updated_at = CURRENT_TIMESTAMP
-    `, [username, work_id, file_index, file_name, play_time, total_time]);
+    `, [username, work_id, trackKey, file_name, play_time, total_time]);
   });
 
 const historySelectColumns = [
@@ -1129,19 +1148,20 @@ const historySelectColumns = [
   'w.nsfw'
 ];
 
-const getHistoryByWorkId = async (username, work_id, file_index, database = knex) => {
-  return database('t_history as h')
-    .join('t_work as w', 'w.id', 'h.work_id')
-    .select([
-      ...historySelectColumns
-    ])
-    .where({
-      'h.user_name': username,
-      'h.work_id': work_id,
-      'h.file_index': file_index
-    })
-    .first(); // 因为主键唯一，所以一定只有一条记录
-}
+const getHistoryByWorkId = (username, work_id, trackKey, database = knex) => database('t_history as h')
+  .join('t_work as w', 'w.id', 'h.work_id')
+  .select(historySelectColumns)
+  .where({ 'h.user_name': username, 'h.work_id': work_id })
+  .modify(query => {
+    // 不限定曲目时读取此用户在该作品中最后播放的记录。
+    if (trackKey !== undefined) query.where('h.file_index', trackKey);
+  })
+  .first();
+
+const getWorkTrackLocation = (workId, database = knex) => database('t_work')
+  .select('root_folder_id', 'dir')
+  .where('id', workId)
+  .first();
 
 const getHistoryGroupByWorkId = async (username, limit = 100, database = knex) => {
   return database('t_history as h')
@@ -1253,8 +1273,8 @@ module.exports = {
   getRecentWorkIds,
   createUser, updateUser, deleteUser,
   getUserState, getUserWithPassword, setUserDisabled,
-  getWorksWithReviews, updateUserReview, deleteUserReview,
-  insertHistory, getHistoryByWorkId, getHistoryGroupByWorkId,deleteHistoryByUserName,
+  getWorksWithReviews, updateUserReview, updateUserReviewNote, deleteUserReview,
+  insertHistory, getHistoryByWorkId, getHistoryGroupByWorkId, deleteHistoryByUserName, getWorkTrackLocation,
   getScanAutomations, getScanAutomationById, createScanAutomation,
   updateScanAutomation, deleteScanAutomation, updateScanAutomationTrigger,
   databaseExist

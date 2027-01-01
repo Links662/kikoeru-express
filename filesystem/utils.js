@@ -5,8 +5,18 @@ const { orderBy } = require('natural-orderby');
 const { config } = require('../config');
 const { formatRJLabel } = require('../utils/workId');
 
+const AUDIO_EXTENSIONS = new Set(['.mp3', '.ogg', '.opus', '.wav', '.aac', '.flac', '.webm', '.mp4', '.m4a']);
+const ATTACHMENT_TYPES = new Map([
+  ['.txt', 'text'], ['.lrc', 'text'], ['.srt', 'text'], ['.ass', 'text'],
+  ['.jpg', 'image'], ['.jpeg', 'image'], ['.png', 'image'], ['.webp', 'image'],
+  ['.pdf', 'other']
+]);
+
+const isTrackId = value => typeof value === 'string' && /^t-[A-Za-z0-9_-]+$/.test(value);
+const isAudioTrack = track => AUDIO_EXTENSIONS.has(track.ext.toLowerCase());
+
 /**
- * 按自然顺序列出音频和附件；排序后的索引参与生成曲目 hash。
+ * 按自然顺序列出音频和附件；曲目 ID 仅取决于作品内的相对路径，与排序无关。
  * @param {number} id 作品 ID
  * @param {String} dir Work directory (absolute).
  */
@@ -14,35 +24,22 @@ const getTrackList = (id, dir) => recursiveReaddir(dir)
   .then((files) => {
     const filteredFiles = files.filter((file) => {
       const ext = path.extname(file).toLowerCase();
-
-      return (ext === '.mp3' || ext === '.ogg' || ext === '.opus' || ext === '.wav' || ext === '.aac'
-        || ext === '.flac' || ext === '.webm' || ext === '.mp4'|| ext === '.m4a' 
-        || ext === '.txt' || ext === '.lrc' || ext === '.srt' || ext === '.ass'
-        || ext === '.pdf'
-        || ext === '.jpg' || ext === '.jpeg' || ext === '.png' || ext === '.webp');
+      return AUDIO_EXTENSIONS.has(ext) || ATTACHMENT_TYPES.has(ext);
     });
 
-    const sortedFiles = orderBy(filteredFiles.map((file) => {
-      const shortFilePath = file.replace(path.join(dir, '/'), '');
-      const dirName = path.dirname(shortFilePath);
+    return orderBy(filteredFiles.map((file) => {
+      const relativePath = path.relative(dir, file);
+      const dirName = path.dirname(relativePath);
+      const trackId = `t-${Buffer.from(relativePath.split(path.sep).join('/'), 'utf8').toString('base64url')}`;
 
       return {
         title: path.basename(file),
         subtitle: dirName === '.' ? null : dirName,
+        trackId,
+        hash: `${id}/${trackId}`,
         ext: path.extname(file),
       };
     }), [v => v.subtitle, v => v.title, v => v.ext]);
-
-    const sortedHashedFiles = sortedFiles.map(
-      (file, index) => ({
-        title: file.title,
-        subtitle: file.subtitle,
-        hash: `${id}/${index}`,
-        ext: file.ext,
-      }),
-    );
-
-    return sortedHashedFiles;
   })
   .catch((err) => {
     throw new Error(`无法读取作品音轨目录（${dir}）: ${err.message || err}`);
@@ -82,47 +79,13 @@ const toTree = (tracks) => {
       fatherFolder = fatherFolder.find(item => item.type === 'folder' && item.title === folderName).children;
     });
 
-    const textBaseUrl = '/api/media/stream/'
-    const mediaStreamBaseUrl = '/api/media/stream/'
-    const mediaDownloadBaseUrl = '/api/media/download/'
-    const textStreamBaseUrl = textBaseUrl + track.hash;    // Handle charset detection internally with jschardet
-    const textDownloadBaseUrl = mediaDownloadBaseUrl + track.hash;
-    const mediaStreamUrl = mediaStreamBaseUrl + track.hash;
-    const mediaDownloadUrl = mediaDownloadBaseUrl + track.hash;
-
-    if (track.ext === '.txt' || track.ext === '.lrc' || track.ext === '.srt' || track.ext === '.ass') {
-      fatherFolder.push({
-        type: 'text',
-        hash: track.hash,
-        title: track.title,
-        mediaStreamUrl: textStreamBaseUrl,
-        mediaDownloadUrl: textDownloadBaseUrl
-      });
-    } else if (track.ext === '.jpg' || track.ext === '.jpeg' || track.ext === '.png' || track.ext === '.webp' ) {
-      fatherFolder.push({
-        type: 'image',
-        hash: track.hash,
-        title: track.title,
-        mediaStreamUrl,
-        mediaDownloadUrl
-      });
-    } else if (track.ext === '.pdf') {
-      fatherFolder.push({
-        type: 'other',
-        hash: track.hash,
-        title: track.title,
-        mediaStreamUrl,
-        mediaDownloadUrl
-      });
-    } else {
-      fatherFolder.push({
-        type: 'audio',
-        hash: track.hash,
-        title: track.title,
-        mediaStreamUrl,
-        mediaDownloadUrl
-      });
-    }
+    fatherFolder.push({
+      type: ATTACHMENT_TYPES.get(track.ext.toLowerCase()) || 'audio',
+      hash: track.hash,
+      title: track.title,
+      mediaStreamUrl: `/api/media/stream/${track.hash}`,
+      mediaDownloadUrl: `/api/media/download/${track.hash}`
+    });
   });
 
   return tree;
@@ -131,9 +94,13 @@ const toTree = (tracks) => {
 /**
  * 在深度限制内逐个产出 RJ 目录，命中后不再向下递归。
  * @param {Object} rootFolder 根目录配置（id、path、maxRecursionDepth）
+ * @param {string} current 当前目录相对于媒体根的路径
+ * @param {number} depth 当前递归深度
+ * @param {Function} callback 记录访问告警
+ * @param {Function} onSkipped 发现因权限跳过的条目时通知调用方
  * @yields {{absolutePath: string, relativePath: string, rootFolderId: number, id: number}}
  */
-async function* getFolderList(rootFolder, current = '', depth = 0, callback = function () {} ) {
+async function* getFolderList(rootFolder, current = '', depth = 0, callback = function () {}, onSkipped = function () {}) {
   const folders = await fs.promises.readdir(path.join(rootFolder.path, current));    
   const maxRecursionDepth = rootFolder.maxRecursionDepth || 2;
 
@@ -152,11 +119,12 @@ async function* getFolderList(rootFolder, current = '', depth = 0, callback = fu
               id: parseInt(folder.match(/RJ(\d+)/)[1])
             };
           } else if (depth + 1 < maxRecursionDepth) {
-            yield* getFolderList(rootFolder, relativePath, depth + 1, callback);
+            yield* getFolderList(rootFolder, relativePath, depth + 1, callback, onSkipped);
           }
         }
     } catch (err) {
       if (err.code === 'EPERM') {
+        onSkipped();
         if (err.path && !err.path.endsWith('System Volume Information')) {
           callback(`无法访问 ${err.path}`, {
             level: 'warn',
@@ -401,6 +369,8 @@ const removeTemporaryCoverFiles = async () => {
 
 module.exports = {
   getTrackList,
+  isTrackId,
+  isAudioTrack,
   hasLrc,
   toTree,
   getFolderList,

@@ -7,30 +7,34 @@ const { formatRJLabel } = require('../../utils/workId');
 const { config, findRootFolder } = require('../../config');
 const reporter = require('./reporter');
 
+const isWorkPathMissing = workPath => {
+  try {
+    fs.statSync(workPath);
+    return false;
+  } catch (err) {
+    // 权限或 I/O 错误不代表作品已删除。
+    return err.code === 'ENOENT' || err.code === 'ENOTDIR';
+  }
+};
+
 const performCleanup = async (
-  folderCount,
-  protectedWorkIds = new Set()
+  confirmedRootFolders,
+  protectedWorkIds,
+  database
 ) => {
   const removedWorkIds = [];
   let orphanCounts = { tagCount: 0, circleCount: 0, vaCount: 0 };
 
-  await db.knex.transaction(async trx => {
+  await database.transaction(async trx => {
     const works = await trx('t_work').select('id', 'root_folder_id', 'dir');
-    if (works.length > 0 && folderCount === 0) {
-      reporter.main('本次未扫描到任何作品目录，为避免误删已停止清理.', {
-        level: 'error',
-        type: 'entry'
-      });
-      return;
-    }
-
     for (const work of works) {
       if (protectedWorkIds.has(work.id)) continue;
 
+      // 未配置或未确认的根目录没有足够证据进行删除，仍允许之前的路径重映射。
       const rootFolder = findRootFolder(work);
-      const workPath = rootFolder ? path.join(rootFolder.path, work.dir) : null;
+      if (!rootFolder || confirmedRootFolders.get(rootFolder.id) !== rootFolder.path) continue;
 
-      if (!workPath || !fs.existsSync(workPath)) {
+      if (isWorkPathMissing(path.join(rootFolder.path, work.dir))) {
         await db.removeWork(work.id, trx);
         removedWorkIds.push(work.id);
       }
@@ -74,11 +78,19 @@ const performCleanup = async (
   };
 };
 
-const runCleanupStep = async (folderCount, protectedWorkIds) => {
+const runCleanupStep = async (confirmedRootFolders, protectedWorkIds = new Set(), database = db.knex) => {
+  if (confirmedRootFolders.size === 0) {
+    reporter.main('本次未确认任何媒体根目录，为避免误删已跳过清理.', {
+      level: 'warn',
+      type: 'entry'
+    });
+    return 0;
+  }
+
   reporter.main('清理本地不再存在的音声的数据与封面图片...', {
     type: 'entry'
   });
-  const result = await performCleanup(folderCount, protectedWorkIds);
+  const result = await performCleanup(confirmedRootFolders, protectedWorkIds, database);
   reporter.main(
     `清理完成，共清理 ${result.removedWorkCount} 个失效作品、${result.tagCount} 个孤立标签、${result.vaCount} 个孤立声优和 ${result.circleCount} 个孤立社团.`,
     {

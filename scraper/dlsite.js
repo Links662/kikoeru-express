@@ -111,13 +111,8 @@ const scrapeProductWorkMetadataFromDLsite = (
         throw new Error(`DLsite 商品 API 响应中缺少社团信息（${rjLabel}）`);
       }
 
-      const ageCategory = typeof item.age_category_string === 'string'
-        ? item.age_category_string.trim().toLowerCase()
-        : '';
-      const numericAgeCategory = Number(item.age_category);
-      const nsfw = ageCategory
-        ? ageCategory === 'adult' || ageCategory === 'r18'
-        : (Number.isFinite(numericAgeCategory) ? numericAgeCategory === 3 : true);
+      // 只信任商品 API 的结构化分级，不读取可能随语言变化的标签。
+      const nsfw = item.age_category !== 1 && item.age_category !== '1';
 
       const releaseMatch = typeof (item.release_date || item.regist_date) === 'string'
         ? (item.release_date || item.regist_date).match(/^\d{4}-\d{2}-\d{2}/)

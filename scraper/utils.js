@@ -13,14 +13,6 @@ const hasLetter = (str) => {
 };
 
 /**
- * DLsite 年龄分级缺失或为空时按 R18 处理，避免漏标成人作品。
- */
-const nsfwFromAgeRating = ageRating => {
-  const value = typeof ageRating === 'string' ? ageRating.trim().toUpperCase() : '';
-  return value === '' || value === 'R18';
-};
-
-/**
  * HVDB 的 SFW 字段只有明确为 true 时才视为全年龄。
  */
 const nsfwFromSfwFlag = value => {
@@ -29,5 +21,5 @@ const nsfwFromSfwFlag = value => {
 };
 
 module.exports = {
-  hasLetter, nsfwFromAgeRating, nsfwFromSfwFlag
+  hasLetter, nsfwFromSfwFlag
 };

@@ -25,14 +25,37 @@ const uniqueArr = (arr) => {
 
 const collectAllFolders = async () => {
   reporter.main('收集音声文件夹', { type: 'section' });
-  const list = [];
+  const folderList = [];
+  const confirmedRootFolders = new Map();
   for (const rootFolder of config.rootFolders) {
-    for await (const folder of getFolderList(rootFolder, '', 0, reporter.main)) {
-      list.push(folder);
+    const startCount = folderList.length;
+    let incomplete = false;
+    const markIncomplete = () => { incomplete = true; };
+    const label = rootFolder.name || rootFolder.path;
+    try {
+      for await (const folder of getFolderList(rootFolder, '', 0, reporter.main, markIncomplete)) {
+        folderList.push(folder);
+      }
+    } catch (err) {
+      markIncomplete();
+      reporter.main(`扫描媒体根目录「${label}」失败: ${err.message}`, {
+        level: 'warn',
+        type: 'entry'
+      });
+    }
+
+    if (!incomplete && folderList.length > startCount) {
+      confirmedRootFolders.set(rootFolder.id, rootFolder.path);
+    } else {
+      const reason = incomplete ? '未完成目录扫描' : '未找到作品目录';
+      reporter.main(`媒体根目录「${label}」${reason}，跳过此根目录的清理.`, {
+        level: 'warn',
+        type: 'entry'
+      });
     }
   }
-  reporter.main(`共找到 ${list.length} 个音声文件夹.`, { type: 'entry' });
-  return list;
+  reporter.main(`共找到 ${folderList.length} 个音声文件夹.`, { type: 'entry' });
+  return { folderList, confirmedRootFolders };
 };
 
 const handleDeduplication = (folderList) => {

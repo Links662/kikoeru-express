@@ -64,7 +64,7 @@ const performScan = async () => {
     pending: 0
   };
 
-  const folderList = await collectAllFolders();
+  const { folderList, confirmedRootFolders } = await collectAllFolders();
   const { uniqueFolderList } = handleDeduplication(folderList);
 
   reporter.main('同步路径与本地数据', { type: 'section' });
@@ -75,7 +75,7 @@ const performScan = async () => {
   } else {
     const remapResult = await remapMovedWorks(folderList);
     await runCleanupStep(
-      folderList.length,
+      confirmedRootFolders,
       remapResult.protectedWorkIds
     );
   }

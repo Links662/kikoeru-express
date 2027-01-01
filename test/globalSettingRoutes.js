@@ -157,7 +157,7 @@ describe('global settings propagation to routes', function () {
     try {
       await request('history', 'alice', track);
       expect(delivered).to.deep.equal([{
-        event: 'HISTORY_UPDATED', payload: { history: { ...track, nsfw: false }, limit: 3 }
+        event: 'HISTORY_UPDATED', payload: { history: { ...track, track_id: null, nsfw: false }, limit: 3 }
       }]);
     } finally {
       unregisterUserSocket('alice', socket);

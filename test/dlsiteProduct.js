@@ -69,12 +69,23 @@ describe('DLsite metadata scraping', function () {
     expect(work.rank.find(entry => entry.term === 'week').rank).to.equal(146);
   });
 
-  it('accepts single product objects and defaults unknown ratings to adult', async function () {
+  it('accepts single product objects and ignores the localized age label', async function () {
     const item = loadFixture('dlsite-product-rj01171233.json')[0];
-    for (const [category, label, nsfw] of [[1, 'all', false], [3, 'adult', true], [undefined, undefined, true]]) {
-      scraperAxios.retryGet = async () => ({ data: { ...item, age_category: category, age_category_string: label } });
+    for (const label of ['全年龄', '全年齢', 'All ages', 'adult', 'unknown', '', null, undefined]) {
+      for (const category of [1, '1', 3]) {
+        scraperAxios.retryGet = async () => ({ data: { ...item, age_category: category, age_category_string: label } });
+        const work = await scrapeProductWorkMetadataFromDLsite(1171233);
+        expect(work, JSON.stringify([category, label])).to.include({ title: 'NoTitle', nsfw: category === 3 });
+      }
+    }
+  });
+
+  it('keeps missing, invalid, unknown and age-restricted codes out of the all-ages filter', async function () {
+    const item = loadFixture('dlsite-product-rj01171233.json')[0];
+    for (const category of [undefined, null, '', '   ', ' 1 ', 0, 2, '3', 99, 'unknown', true, [1]]) {
+      scraperAxios.retryGet = async () => ({ data: { ...item, age_category: category, age_category_string: 'all' } });
       const work = await scrapeProductWorkMetadataFromDLsite(1171233);
-      expect(work, String(label)).to.include({ title: 'NoTitle', nsfw });
+      expect(work.nsfw, JSON.stringify(category)).to.equal(true);
     }
   });
 

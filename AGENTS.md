@@ -77,7 +77,7 @@ npm test
 - `t_app_setting.tagLanguage` 是全站标签显示语言；全局语言变化或标签列表扫描完成后，只更新存在目标语言非空翻译的标签，其他 `t_tag.name` 保持不变。
 - 作品导入和刷新时请求 DLsite 的语言统一使用 `t_app_setting.tagLanguage`，不维护独立的抓取语言配置。
 - 旧个人参数表 `t_user_setting` 由 `db-migrations/20261231_drop_user_settings.sql` 删除；新库基线不再创建该表，`20261230_add_user_settings.sql` 仅作为历史迁移保留。删除脚本不迁移旧个人值，需要旧值应在执行前自行备份或写回全局。`pageSize`、`listPageSize`、`recentCount`、`rewindSeekTime`、`forwardSeekTime` 是 `config.js` 的全局运行时配置（`runtimeDefaults` 默认值 12/50/20/5/30，保存在 `t_app_setting`），所有账号共用同一组值。读取当前用户名的规则是认证开启用 `req.user.name`、认证关闭用 `admin`，只用于密码、收藏、历史、评论等按用户隔离的数据。
-- 播放历史是 `(work_id, user_name)` 一条记录，`file_index` 表示最后播放的曲目；评论主键是 `(user_name, work_id)`；标签收藏等使用 `t_favourite`。
+- 播放历史是 `(work_id, user_name)` 一条记录。SQLite 仍用文本列 `t_history.file_index` 保存曲目标识：新记录写稳定 `track_id`，旧记录留原数字索引，无需迁移；评论主键是 `(user_name, work_id)`；标签收藏等使用 `t_favourite`。
 
 ## 字幕规则（强制）
 
@@ -118,7 +118,8 @@ npm test
   - 删除内部 JSON 字段。
 - 前端依赖 `id`、`title`、`circle`、`tags`、`vas`、`nsfw`、`subtitle` 等字段；修改响应结构时同步检查 `kikoeru-quasar`。
 - 作品 URL 和封面路径使用 `formatRJLabel()`。6 位旧编号补足 6 位，数值达到 `1,000,000` 后使用 8 位。
-- 曲目 `hash` 格式为 `${workId}/${index}`，媒体流、下载、LRC 检查和播放历史都依赖它。
+- 曲目 `hash` 格式为 `${workId}/${trackId}`。`trackId` 为 `t-` 加作品内相对路径（保留大小写，组件用 `/` 分隔）的 UTF-8 base64url。曲目树、媒体流、下载和 LRC 响应统一使用稳定 ID；媒体路由只匹配服务端枚举的文件，不解码请求标识用于路径，兼容旧数字 URL。
+- 播放历史 PUT 和 `GET /api/history/getByWorkIdIndex` 使用 `track_id`，兼容旧 `file_index`。历史响应稳定记录为 `track_id` 字符串与 `file_index: null`，旧记录为 `track_id: null` 与原数字 `file_index`。按稳定 ID 恢复旧记录时，只允许当前请求音频的文件名与旧记录完全相同，且该文件名在作品中唯一对应一首音频；不靠旧序号猜测。
 - 浏览器 `<audio>`、`<img>` 和下载链接通过查询参数携带 `?token=`，不要假设这些请求能带 Authorization 头。
 
 ## 认证与安全

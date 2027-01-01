@@ -67,6 +67,17 @@ router.put('/',
     res.send({ message, record });
 });
 
+router.put('/note',
+  body('work_id').isInt({ min: 1 }).withMessage('作品 ID 无效'),
+  body('reviewText').isString().withMessage('短评必须为文本'),
+  async (req, res) => {
+    if (!isValidRequest(req, res)) return;
+
+    const username = getCurrentUsername(req);
+    const record = await db.updateUserReviewNote(username, req.body.work_id, req.body.reviewText);
+    res.send({ message: '短评已保存', record });
+});
+
 router.delete('/',
   query('work_id').isInt(),
   async (req, res) => {

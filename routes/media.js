@@ -6,14 +6,11 @@ const { param } = require('express-validator');
 const fs = require('fs');
 const path = require('path');
 const jschardet = require('jschardet');
-const { getTrackList } = require('../filesystem/utils');
+const { getTrackList, isTrackId } = require('../filesystem/utils');
 const { isValidRequest } = require('./utils/validate')
 
 const loadWorkTracks = async (id) => {
-  const work = await db.knex('t_work')
-    .select('root_folder_id', 'dir')
-    .where('id', '=', id)
-    .first();
+  const work = await db.getWorkTrackLocation(id);
   if (!work) return null;
 
   const rootFolder = findRootFolder(work);
@@ -30,13 +27,22 @@ const sendRootFolderError = (res, work) => res.status(500).send({
   error: `找不到根目录 #${work.root_folder_id}，请检查存储管理设置`
 });
 
-const sendTrackIndexError = res => res.status(404).send({
-  error: '文件索引不存在，请刷新后重试'
+const sendTrackNotFound = res => res.status(404).send({
+  error: '文件不存在，请刷新后重试'
 });
 
-router.get('/stream/:id/:index',
+const trackParams = [
   param('id').isInt(),
-  param('index').isInt(),
+  param('track').custom(value => isTrackId(value) || /^[+-]?\d+$/.test(value))
+];
+
+// 请求标识只用于匹配服务端枚举的文件，绝不解码它来构造路径。
+const findWorkTrack = (tracks, key) => isTrackId(key)
+  ? tracks.find(track => track.trackId === key)
+  : tracks[Number(key)]; // 保留历史数字媒体 URL 的兼容行为
+
+router.get('/stream/:id/:track',
+  trackParams,
   async (req, res) => {
     if(!isValidRequest(req, res)) return;
 
@@ -44,8 +50,8 @@ router.get('/stream/:id/:index',
     if (!location) return res.status(404).send({ error: '作品不存在' });
     if (!location.rootFolder) return sendRootFolderError(res, location.work);
 
-    const track = location.tracks[Number(req.params.index)];
-    if (!track) return sendTrackIndexError(res);
+    const track = findWorkTrack(location.tracks, req.params.track);
+    if (!track) return sendTrackNotFound(res);
 
     const fileName = path.join(
       location.rootFolder.path,
@@ -53,12 +59,10 @@ router.get('/stream/:id/:index',
       track.subtitle || '',
       track.title
     );
-    const extName = path.extname(fileName);
+    const extName = track.ext.toLowerCase();
     if (extName === '.txt' || extName === '.lrc') {
-      const charset = jschardet.detect(fs.readFileSync(fileName)).encoding;
-      if (charset) {
-        res.setHeader('Content-Type', `text/plain; charset=${charset}`);
-      }
+      const charset = jschardet.detect(await fs.promises.readFile(fileName)).encoding;
+      res.setHeader('Content-Type', `text/plain; charset=${charset || 'utf-8'}`);
     }
     if (extName === '.flac') {
       // iOS 不支持 audio/x-flac
@@ -68,9 +72,8 @@ router.get('/stream/:id/:index',
     res.sendFile(fileName);
 });
 
-router.get('/download/:id/:index',
-  param('id').isInt(),
-  param('index').isInt(),
+router.get('/download/:id/:track',
+  trackParams,
   async (req, res) => {
     if(!isValidRequest(req, res)) return;
 
@@ -78,8 +81,8 @@ router.get('/download/:id/:index',
     if (!location) return res.status(404).send({ error: '作品不存在' });
     if (!location.rootFolder) return sendRootFolderError(res, location.work);
 
-    const track = location.tracks[Number(req.params.index)];
-    if (!track) return sendTrackIndexError(res);
+    const track = findWorkTrack(location.tracks, req.params.track);
+    if (!track) return sendTrackNotFound(res);
 
     res.download(path.join(
       location.rootFolder.path,
@@ -89,9 +92,8 @@ router.get('/download/:id/:index',
     ));
 });
 
-router.get('/check-lrc/:id/:index',
-  param('id').isInt(),
-  param('index').isInt(),
+router.get('/check-lrc/:id/:track',
+  trackParams,
   async (req, res) => {
     if(!isValidRequest(req, res)) return;
 
@@ -99,14 +101,17 @@ router.get('/check-lrc/:id/:index',
     if (!location) return res.status(404).send({ error: '作品不存在' });
     if (!location.rootFolder) return sendRootFolderError(res, location.work);
 
-    const track = location.tracks[Number(req.params.index)];
-    if (!track) return sendTrackIndexError(res);
+    const track = findWorkTrack(location.tracks, req.params.track);
+    if (!track) return sendTrackNotFound(res);
 
-    const lrcFileName = `${path.parse(track.title).name}.lrc`;
-    const lrcTrack = location.tracks.find(trackItem => (
-      trackItem.title === lrcFileName &&
-      trackItem.subtitle === track.subtitle
+    const baseName = path.parse(track.title).name;
+    const candidates = location.tracks.filter(trackItem => (
+      trackItem.subtitle === track.subtitle &&
+      trackItem.ext.toLowerCase() === '.lrc' &&
+      path.parse(trackItem.title).name === baseName
     ));
+    // 保持文件名主体的精确匹配，避免在大小写敏感的目录中给不同歌曲配上同一字幕。
+    const lrcTrack = candidates.find(trackItem => trackItem.ext === '.lrc') || candidates[0];
 
     return res.send(lrcTrack
       ? { result: true, message: '找到歌词文件', hash: lrcTrack.hash }

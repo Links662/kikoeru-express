@@ -8,28 +8,34 @@
 
 迁移文件：`20261231_drop_user_settings.sql`
 
-`dbVersion` 从 `20261230` 升级为 `20261231`；新数据库基线（`database/schema.js`）不再创建 `t_user_setting`。应用代码已不再读写该表。旧的 `20261230_add_user_settings.sql` 只作为历史迁移保留；如果从更早版本依次升级，最终由本脚本删除该表。
+`dbVersion` 从 `20261230` 升级为 `20261231`；新数据库基线（`database/schema.js`）不再创建 `t_user_setting`。应用代码不再读写该表。旧的 `20261230_add_user_settings.sql` 只作为历史迁移保留，升级到 `20261231` 时不要再执行它。
 
-**写入位置：** 五个参数 `pageSize`、`listPageSize`、`recentCount`、`rewindSeekTime`、`forwardSeekTime` 是 SQLite 运行时配置，保存在数据库表 `t_app_setting`，不是 `config/config.json`。本脚本只删除遗留表，不修改 `config/config.json`。
-
-### 结构变更
-
-- 删除 `t_user_setting` 表。该表此前保存按账号的内容/分页、播放器参数；当前功能已回到全局设置，不再需要它。
-- 不迁移 `t_user_setting` 中的旧个人值；脚本只执行 `DROP TABLE IF EXISTS t_user_setting`。需要保留某个账号旧值时，应在执行前自行备份，或先写回 `t_app_setting`，再执行本脚本。
-- 如果此前执行过 `20261230_add_user_settings.sql`，五个全局键当时已被删除；删除旧表后，启动时若 `t_app_setting` 中仍没有这五个键，就使用 `config.js` 的默认值 `12 / 50 / 20 / 5 / 30`。管理员可在「全局设置」里重新配置。
+**写入位置：** `pageSize`、`listPageSize`、`recentCount`、`rewindSeekTime`、`forwardSeekTime` 是 SQLite 全局运行时配置，保存在 `t_app_setting`。删除脚本只执行 `DROP TABLE IF EXISTS t_user_setting`，既不改动 `t_app_setting`，也不修改 `config/config.json`。
 
 ### 迁移步骤
 
-1. 停服并备份 `sqlite/db.sqlite3`。
-2. 执行迁移脚本：
+1. 停服并备份实际部署使用的 SQLite 数据库（Docker 部署通常是 `data/sqlite/db.sqlite3`）。从更早版本升级时，先按下文补齐数据库尚未执行的 `20261125`、`20261128` 等适用迁移，但不要按文件名批量执行所有脚本。
+2. 根据旧库是否已执行过历史 `20261230` 迁移选择路径：
+   - **尚未执行：** 跳过 `20261230_add_user_settings.sql`，直接进入下一步。`t_app_setting` 中已有的五项全局值原样保留，包括非默认值。
+   - **已经执行：** 当时的脚本已从 `t_app_setting` 删除这五项，并把旧值复制到现有账号。若要保留旧值，删除表前先备份，并在当前数据库的 `t_app_setting` 中只回填这五项：优先从 `20261230` 前的备份提取原全局值，也可人工选择一个账号的有效值。不要用旧备份整体覆盖当前数据库。不同账号的旧值不会自动合并。若不回填，缺失项分别使用默认值 `12 / 50 / 20 / 5 / 30`，管理员可在「全局设置」里重新配置。
 
-```bash
-sqlite3 -bail data/sqlite/db.sqlite3 < kikoeru-express/db-migrations/20261231_drop_user_settings.sql
-```
+   以下 SQL 仅适用于 `t_user_setting` 仍存在、且已核对所选账号旧值符合当前允许范围的情况。将 `admin` 换为选定账号名；示例只补缺失键，不覆盖已有全局值。没有对应旧值的键不会写入。执行后先核对 `t_app_setting` 的值，再删除表。
 
-3. 启动服务，在管理后台确认「全局设置」五项和页面分页正常。
+   ```sql
+   INSERT OR IGNORE INTO t_app_setting (key, value)
+   SELECT key, value FROM t_user_setting
+   WHERE user_name = 'admin'
+     AND key IN ('pageSize', 'listPageSize', 'recentCount', 'rewindSeekTime', 'forwardSeekTime');
+   ```
 
-脚本使用 `DROP TABLE IF EXISTS`，可重复执行；未创建过 `t_user_setting` 的数据库也可以安全执行。
+3. 执行删除脚本，示例路径请替换为实际数据库路径：
+
+   ```bash
+   sqlite3 -bail data/sqlite/db.sqlite3 < kikoeru-express/db-migrations/20261231_drop_user_settings.sql
+   ```
+
+   脚本可重复执行；没有 `t_user_setting` 表时不做任何改动。
+4. 启动服务，在管理后台确认「全局设置」五项和页面分页正常。
 
 ### 验证
 
@@ -38,11 +44,9 @@ sqlite3 -bail data/sqlite/db.sqlite3 < kikoeru-express/db-migrations/20261231_dr
 - 以不同账号登录，确认作品/分类分页、最近播放数量和播放器快进/快退秒数一致。
 - 执行 `PRAGMA foreign_key_check;`，结果应为空。
 
-## 20261230 - 用户设置
+## 20261230 - 用户设置（历史记录，升级到 20261231 时跳过）
 
-迁移文件：`20261230_add_user_settings.sql`
-
-执行前提：数据库已执行完现有 `20261128` 系列迁移（`t_user` 和 `t_app_setting` 已存在）。这是 20261230 时的迁移，执行顺序在 `20261128` 系列之后；其行为已被顶部的 20261231 说明取代。
+历史迁移文件：`20261230_add_user_settings.sql`。下文仅记录该版本的行为，供确认旧库状态使用；升级到 `20261231` 请遵循本页顶部步骤。
 
 ### 结构变更
 
@@ -64,20 +68,10 @@ sqlite3 -bail data/sqlite/db.sqlite3 < kikoeru-express/db-migrations/20261231_dr
 - 迁移前已有用户会继承旧的全站值；迁移后新建的用户使用默认值。
 - 旧值由 SQL 原样复制；如果旧值超出当前用户设置范围或不是整数，`userSettings.js` 读取时会回退默认值（例如旧 `pageSize` 超过 100 时按 12 处理）。
 
-### 手动迁移步骤
+### 如何确认旧库是否走过此迁移
 
-1. 停止 Kikoeru 服务并备份 `sqlite/db.sqlite3`。
-2. 对数据库执行 `20261230_add_user_settings.sql`（可重复执行）。例如 `sqlite3 -bail sqlite/db.sqlite3 < db-migrations/20261230_add_user_settings.sql`；`-bail` 可避免复制失败后仍继续删除旧全局键。
-3. 启动服务，确认 `t_user_setting` 已建立，`t_app_setting` 中已不存在这五个键。
-4. 分别用普通用户和管理员登录，确认个人设置可以保存，作品/列表分页和播放器快进快退按各自设置生效；管理员确认管理配置中不再出现这五项。
-
-### 验证
-
-- 执行 `PRAGMA foreign_key_check;`，结果应为空。
-- 执行 `PRAGMA foreign_key_list(t_user_setting);`，确认 `user_name` 指向 `t_user(name)`，`on_update` 和 `on_delete` 均为 `CASCADE`。
-- 执行 `PRAGMA table_info(t_user_setting);`，确认 `(user_name, key)` 为主键、`updated_at` 非空且默认 `CURRENT_TIMESTAMP`。
-- 确认迁移前 `t_app_setting` 中的五个键已删除，且迁移前每个用户都能读到对应的旧值（原本已有同名设置的用户保留原值）。
-- 确认迁移后新建的用户或缺少设置行的用户通过接口返回默认值。
+- `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 't_user_setting';` 有结果时，按本页顶部「已经执行」路径处理。`PRAGMA table_info(t_user_setting);` 可查看表结构，`SELECT user_name, key, value FROM t_user_setting;` 可供人工核对旧值。
+- 旧迁移执行后，五个键曾从 `t_app_setting` 删除；不要只按键是否缺失判断是否存在需要备份的旧个人值。
 
 ## 20261128 - 扫描自动化
 
@@ -239,9 +233,10 @@ sqlite3 -bail data/sqlite/db.sqlite3 < kikoeru-express/db-migrations/20261231_dr
 
 1. 停止 Kikoeru 服务并备份 `sqlite/db.sqlite3` 与 `config/config.json`。
 2. 对数据库执行 `20261125_split_runtime_config_to_sqlite.sql`。
-3. 使用仓库根目录的 `config.example.json` 替换 `config/config.json`，保留原 JWT 密钥并修改为实际部署路径。
-4. 在 `t_root_folder` 中准备根目录记录，然后执行 `20261125_add_work_root_folder_id.sql`。
-5. 启动服务并检查运行时设置，确认 `t_app_setting` 内容符合预期。
+3. 执行 `PRAGMA table_info(t_root_folder);`，按下文确认根目录表没有遗留的 `position` 字段后再继续。
+4. 使用仓库根目录的 `config.example.json` 替换 `config/config.json`，保留原 JWT 密钥并修改为实际部署路径。
+5. 在 `t_root_folder` 中准备根目录记录，然后执行 `20261125_add_work_root_folder_id.sql`。
+6. 启动服务并检查运行时设置，确认 `t_app_setting` 内容符合预期。
 
 `t_root_folder` 不包含自动导入逻辑，因为迁移脚本无法读取旧 JSON 配置中的路径。
 
@@ -250,19 +245,12 @@ sqlite3 -bail data/sqlite/db.sqlite3 < kikoeru-express/db-migrations/20261231_dr
 - 执行 `PRAGMA foreign_key_check;`，结果应为空。
 - 确认 `t_app_setting` 和 `t_root_folder` 存在。
 
-## 20261125 - 移除根目录 position
+## 20261125 - 检查遗留根目录 position
 
-迁移文件：`20261125_drop_root_folder_position.sql`
+根目录加载顺序为 `id ASC`，不再提供持久化排序。当前仓库没有单独删除 `position` 的迁移脚本；以 `PRAGMA table_info(t_root_folder);` 的结果为准：
 
-执行前提：数据库中的 `t_root_folder` 仍包含旧 `position` 字段。
-
-### 结构变更
-
-- 重建 `t_root_folder`，移除 `position`。
-- 保留根目录 `id`、名称、路径和扫描深度。
-- 根目录加载顺序统一按 `id ASC`，不再提供持久化排序功能。
-
-如果数据库是使用更新后的 `20261125_split_runtime_config_to_sqlite.sql` 新建的，则不会创建 `position`，不需要执行此脚本。
+- 表已存在且没有 `position`：不需要此项迁移。当前的 `20261125_split_runtime_config_to_sqlite.sql` 新建的表即为此结构。
+- 表仍有 `position`：停止按下文继续升级，保留备份并先在副本核对实际表定义及其依赖。当前脚本使用 `CREATE TABLE IF NOT EXISTS`，重跑不会移除已有列。尤其是 `position` 为 `NOT NULL` 且无默认值时，应用新增根目录会失败。不要盲目删列或重建表；应先按该旧库的结构验证修正，确认根目录 `id`、名称、路径、扫描深度及作品关联保留、新增根目录正常，且 `PRAGMA foreign_key_check;` 无结果，再继续。
 
 ## 20261125 - 作品根目录稳定 ID
 
